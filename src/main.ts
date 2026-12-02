@@ -3,6 +3,7 @@ import { CFG } from './config.ts';
 import { Simulation, MODE_ORDER, type SimEventArgs } from './physics/sim.ts';
 import { makeInput, makeEdgeState, updateEdges, type Input } from './physics/input.ts';
 import { XRInput } from './app/xrInput.ts';
+import { Rumble } from './app/rumble.ts';
 import { DesktopInput } from './app/desktopInput.ts';
 import { createSky } from './render/sky.ts';
 import { Cable } from './render/cables.ts';
@@ -213,6 +214,7 @@ window.addEventListener( 'resize', () => {
 const input = makeInput();
 const edges = makeEdgeState();
 const xrInput = new XRInput( renderer, rig, camera );
+const rumble = new Rumble( ( side, v, ms ) => xrInput.haptic( side, v, ms ) );
 const desktop = new DesktopInput( renderer.domElement );
 const audio = new GameAudio();
 audio.setVolumes( settings.vol );
@@ -240,6 +242,7 @@ let world: GameWorld | null = null;
 let sim: Simulation | null = null;
 let vehicles: VehicleManager | null = null;
 let seated: Vehicle | null = null; // транспорт, в котором сидим
+let seatVy = 0;
 const seatCalib = { head: new THREE.Vector3(), yaw: 0 };
 let playing = false; // на ПК: идёт игра (мышь захвачена)
 let yaw = 0;
@@ -756,13 +759,14 @@ function enterVehicle( v: Vehicle ) {
 
 	xrInput.resetMotion();
 	applyModeVisuals( sim!.modeName );
-	v.onGrab = ( side ) => xrInput.haptic( side, 0.3, 30 );
+	v.onGrab = ( side ) => rumble.kick( side, 0.3 );
 	v.onButton = ( b ) => {
 
 		if ( b === v.wingsButton ) v.toggleWings();
-		xrInput.haptic( 1, 0.4, 30 );
+		rumble.kick( 1, 0.4 );
 
 	};
+	seatVy = v.phys.vel.y;
 	v.onWings = ( on ) => {
 
 		banner.show( on ? 'Крылья выпущены' : 'Крылья сложены', on ? 'Разгоняйся и тяни штурвал на себя' : 'Снова машина', 2 );
@@ -773,6 +777,7 @@ function enterVehicle( v: Vehicle ) {
 
 		banner.show( `Закрылки ${Math.round( f * 30 )}°`, f ? 'Взлёт — 10°, посадка — 20–30°' : 'Убраны', 1.5 );
 		audio.click( 500, 0.12, 0.25 );
+		rumble.both( 0.2 );
 
 	};
 	seatDrift = 0;
@@ -1294,8 +1299,7 @@ function updateTrees() {
 		if ( damp < 1 ) {
 
 			p.vel.multiplyScalar( 0.5 + damp * 0.5 );
-			xrInput.haptic( 0, 0.6, 60 );
-			xrInput.haptic( 1, 0.6, 60 );
+			rumble.both( 0.6 );
 
 		}
 
@@ -1510,13 +1514,11 @@ function update( dt: number ) {
 			seated.step( world!.collision, dt );
 			seated.altM = seated.altitude( world!.collision );
 			seated.sync( dt );
-			if ( seated.phys.impact > 6 ) {
-
-				xrInput.haptic( 0, Math.min( 1, seated.phys.impact / 15 ), 60 );
-				xrInput.haptic( 1, Math.min( 1, seated.phys.impact / 15 ), 60 );
-				audio.click( 110, 0.15, Math.min( 0.6, seated.phys.impact / 25 ) );
-
-			}
+			if ( seated.phys.impact > 1.5 ) rumble.both( Math.min( 1, 0.2 + seated.phys.impact / 10 ) );
+			if ( seated.phys.impact > 6 ) audio.click( 110, 0.15, Math.min( 0.6, seated.phys.impact / 25 ) );
+			const lift = ( seated.phys.vel.y - seatVy ) / Math.max( dt, 1e-3 ) + CFG.gravity;
+			if ( lift > 25 ) rumble.both( Math.min( 0.9, 0.15 + ( lift - 25 ) / 120 ) );
+			seatVy = seated.phys.vel.y;
 
 			// тело игрока едет вместе с транспортом
 			seated.worldPoint( seated.seatEye, sim.player.pos );
@@ -1599,6 +1601,8 @@ function update( dt: number ) {
 	}
 
 	vehicles!.updateIdle( dt, seated );
+	const shake = seated && vr && active ? seated.rumble() : 0;
+	rumble.update( dt, [ 0, 1 ].map( ( s ) => shake && shake + seated!.handRumble( s ) ) );
 	updateTrees();
 	placeRig( vr );
 	updateHands( dt );

@@ -18,6 +18,7 @@ interface CarWheel { node: THREE.Group; spin: THREE.Group; front: boolean }
 // лёгкий вертолёт, лёгкий самолёт, прогулочная «тарелка».
 
 const _hand = new THREE.Vector3();
+const _side = new THREE.Vector3();
 
 const CAR_COLORS = [
 	0x2f6fb3, 0xc9ccd1, 0xb33a2f, 0x2f8f5a, 0xe0b23a, 0x6a4fa3, 0xf2f2f0, 0x1b1c1f,
@@ -904,6 +905,69 @@ export class Vehicle {
 		}
 
 		tex.needsUpdate = true;
+
+	}
+
+	rumble() {
+
+		const p = this.phys;
+		const car = this.car;
+		if ( car && ! this.flying ) {
+
+			let v = 0.05 + 0.1 * Math.min( 1.2, car.rpm / car.c.redline ) * ( 0.4 + 0.6 * ( this.ctl.throttle || 0 ) );
+			if ( car.grounded ) {
+
+				v += 0.06 * Math.min( 1, car.speed / 30 );
+				const slide = Math.abs( car.vel.dot( _side.set( 1, 0, 0 ).applyQuaternion( car.quat ) ) );
+				v += 0.2 * THREE.MathUtils.clamp( ( slide - 2.5 ) / 5, 0, 1 );
+
+			}
+
+			if ( car.revCut ) v += 0.2 * ( Math.floor( this.time / 0.06 ) % 2 );
+			if ( car.overRev ) v += 0.5;
+			if ( this.kind === 'flycar' ) {
+
+				const w = ( p as FlyCarPhysics ).wings;
+				if ( w > 0 && w < 1 ) v += 0.15;
+
+			}
+
+			return v;
+
+		}
+
+		if ( this.kind === 'plane' || this.kind === 'flycar' ) {
+
+			const a = this.kind === 'plane' ? p as AeroPhysics : ( p as FlyCarPhysics ).air;
+			let v = this.kind === 'plane' ? 0.04 + 0.12 * Math.min( 1, a.rpm / 2700 ) : 0.04 + 0.1 * a.throttle;
+			if ( a.grounded ) v += 0.08 * Math.min( 1, a.speed / 30 );
+			else if ( a.stall && a.speed > 5 ) v = Math.max( v, 0.55 * ( Math.floor( this.time * 16 ) % 2 ) );
+			if ( this.kind === 'flycar' ) {
+
+				const w = ( p as FlyCarPhysics ).wings;
+				if ( w > 0 && w < 1 ) v += 0.15;
+
+			}
+
+			return v;
+
+		}
+
+		if ( this.kind === 'heli' ) {
+
+			const h = p as HeliPhysics;
+			return 0.04 + 0.14 * h.rotor * ( 0.7 + 0.3 * Math.abs( Math.sin( h.rotorAngle * 2 ) ) );
+
+		}
+
+		return 0.02 + ( this.ctl.boost ? 0.12 : 0 );
+
+	}
+
+	handRumble( side: number ) {
+
+		const w = this.wheel || this.yoke;
+		return w?.atStop( side ) ? 0.3 : 0;
 
 	}
 
