@@ -6,22 +6,22 @@
 
 ## Карта своего места
 
-Карта собирается из [OpenStreetMap](https://www.openstreetmap.org) и покрывает квадрат вокруг выбранной точки: 2,8 км в сторону на широте 55°, ближе к экватору — больше. Нужен компьютер с [Node.js](https://nodejs.org) 20 или новее и интернет.
+Карта собирается из [OpenStreetMap](https://www.openstreetmap.org) и покрывает квадрат вокруг выбранной точки: 2,8 км в сторону на широте 55°, ближе к экватору — больше. Нужен компьютер с [Bun](https://bun.sh) 1.4 или новее и интернет.
 
 1. **Скачай проект** с GitHub (Code → Download ZIP) и выполни в его папке:
    ```bash
-   npm install
+   bun install
    ```
 2. **Узнай координаты** центра. На [openstreetmap.org](https://www.openstreetmap.org) нажми на место правой кнопкой и выбери «Показать адрес»: широта и долгота появятся слева. В Google Картах нажми на место правой кнопкой и щёлкни по числам, чтобы скопировать.
 3. **Собери карту:**
    ```bash
-   npm run map -- --name myplace --title "Мой район" --lat <широта> --lon <долгота>
+   bun run map --name myplace --title "Мой район" --lat <широта> --lon <долгота>
    ```
    Через несколько минут появится `maps/myplace.flymap`. В `--name` — латиница, цифры, `-` и `_`. `--title` — название, которое покажет игра.
 4. **Добавь в игру.** На стартовой странице открой «Добавить карту»:
    - **Файлом:** перенеси файл в шлем (например, скачай его браузером Quest с облачного диска), нажми «Файл .flymap» и выбери его.
    - **Ссылкой:** вставь https-ссылку на файл и нажми «Скачать». Сервер должен разрешать скачивание с других сайтов (CORS). GitHub Pages и raw.githubusercontent.com разрешают.
-   - **С компьютера:** запусти `npm run dev` и открой в шлеме `https://<IP компьютера>:5173/?map=maps/myplace.flymap`. Карта скачается, установится и откроется.
+   - **С компьютера:** запусти `bun run dev` и открой в шлеме `https://<IP компьютера>:5173/?map=maps/myplace.flymap`. Карта скачается, установится и откроется.
 
    Карта остаётся в браузере шлема и появляется в меню игры.
 
@@ -36,13 +36,13 @@
 
 Можно положить свои снимки прямо в файл. Тогда карте не нужен интернет.
 
-1. Нарежь снимки на XYZ-тайлы (`z/x/y.jpg`), покрывающие квадрат карты. Границы квадрата печатает `npm run flymap -- info maps/myplace.flymap`.
+1. Нарежь снимки на XYZ-тайлы (`z/x/y.jpg`), покрывающие квадрат карты. Границы квадрата печатает `bun run flymap info maps/myplace.flymap`.
    - SAS.Planet: экспорт тайлами со структурой `z/x/y`.
    - QGIS: Processing → Generate XYZ tiles (Directory).
    - GeoTIFF: `gdal2tiles.py --xyz -z 15-19 снимок.tif tiles/`.
 2. Добавь их в карту:
    ```bash
-   npm run flymap -- add-imagery maps/myplace.flymap tiles/ --attribution "Снимки: …"
+   bun run flymap add-imagery maps/myplace.flymap tiles/ --attribution "Снимки: …"
    ```
 
 Клади все уровни: от обзорного (z17, где вся карта влезает в 4096 пикселей) до самого подробного. Для квадрата 2,8 км уровни z15–z19 весят около 110 МБ.
@@ -58,7 +58,7 @@
 Другой сервис по ссылке (со своим ключом):
 
 ```bash
-npm run flymap -- set-remote maps/myplace.flymap --url "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key=КЛЮЧ" --attribution "© MapTiler"
+bun run flymap set-remote maps/myplace.flymap --url "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key=КЛЮЧ" --attribution "© MapTiler"
 ```
 
 Ключ окажется внутри файла, поэтому такой файл не раздавай.

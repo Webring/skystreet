@@ -34,11 +34,11 @@ A map of your own neighborhood takes one command: [how to make a map](docs/flyma
 
 ## Run it yourself
 
-You need [Node.js](https://nodejs.org) 20 or newer.
+You need [Bun](https://bun.sh) 1.4 or newer.
 
 ```bash
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 Open `https://<your computer's IP>:5173` in the Quest browser on the same Wi-Fi. The certificate is self-signed, so the browser warns you: choose "Advanced", then "Proceed".

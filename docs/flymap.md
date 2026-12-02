@@ -6,22 +6,22 @@ Skystreet has one built-in map, the test city. Any other place is a `.flymap` fi
 
 ## Make a map of your place
 
-The map is built from [OpenStreetMap](https://www.openstreetmap.org) and covers a square around the point you pick: 2.8 km on a side at latitude 55°, larger closer to the equator. You need a computer with [Node.js](https://nodejs.org) 20 or newer and an internet connection.
+The map is built from [OpenStreetMap](https://www.openstreetmap.org) and covers a square around the point you pick: 2.8 km on a side at latitude 55°, larger closer to the equator. You need a computer with [Bun](https://bun.sh) 1.4 or newer and an internet connection.
 
 1. **Get the project.** Download it from GitHub (Code → Download ZIP) and run this in its folder:
    ```bash
-   npm install
+   bun install
    ```
 2. **Find the coordinates** of the center. On [openstreetmap.org](https://www.openstreetmap.org), right-click the spot and choose "Show address": the latitude and longitude appear on the left. In Google Maps, right-click the spot and click the numbers to copy them.
 3. **Build the map:**
    ```bash
-   npm run map -- --name myplace --title "My place" --lat <latitude> --lon <longitude>
+   bun run map --name myplace --title "My place" --lat <latitude> --lon <longitude>
    ```
    In a few minutes you get `maps/myplace.flymap`. For `--name` use Latin letters, digits, `-` and `_`. The `--title` is what the game shows. The script prints its progress in Russian.
 4. **Add it to the game.** On the start page, open "Добавить карту" (Add map):
    - **File:** copy the file to the headset (for example, download it in the Quest browser from a cloud drive), then tap "Файл .flymap" and choose it.
    - **Link:** paste an https link to the file and tap "Скачать". The server has to allow downloads from other sites (CORS). GitHub Pages and raw.githubusercontent.com do.
-   - **From your computer:** run `npm run dev`, then open `https://<computer IP>:5173/?map=maps/myplace.flymap` in the headset. The map downloads, installs and opens.
+   - **From your computer:** run `bun run dev`, then open `https://<computer IP>:5173/?map=maps/myplace.flymap` in the headset. The map downloads, installs and opens.
 
    The map stays in the headset's browser and shows up in the in-game menu.
 
@@ -36,13 +36,13 @@ By default the map loads Esri World Imagery over the internet while you play. Ne
 
 You can also put your own imagery inside the file. Then the map doesn't need the internet.
 
-1. Cut the imagery into XYZ tiles (`z/x/y.jpg`) that cover the map square. `npm run flymap -- info maps/myplace.flymap` prints the square's bounds.
+1. Cut the imagery into XYZ tiles (`z/x/y.jpg`) that cover the map square. `bun run flymap info maps/myplace.flymap` prints the square's bounds.
    - SAS.Planet: export as tiles with the `z/x/y` structure.
    - QGIS: Processing → Generate XYZ tiles (Directory).
    - A GeoTIFF: `gdal2tiles.py --xyz -z 15-19 image.tif tiles/`.
 2. Add them to the map:
    ```bash
-   npm run flymap -- add-imagery maps/myplace.flymap tiles/ --attribution "Imagery: …"
+   bun run flymap add-imagery maps/myplace.flymap tiles/ --attribution "Imagery: …"
    ```
 
 Include every level, from the overview (z17, where the whole map fits in 4096 px) to the most detailed one. For a 2.8 km square, z15–z19 is about 110 MB.
@@ -58,7 +58,7 @@ Only put imagery into a map file if its license allows you to share it. Esri, Go
 Another service by link (with your key):
 
 ```bash
-npm run flymap -- set-remote maps/myplace.flymap --url "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key=KEY" --attribution "© MapTiler"
+bun run flymap set-remote maps/myplace.flymap --url "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key=KEY" --attribution "© MapTiler"
 ```
 
 The key ends up inside the file, so don't share that file.
