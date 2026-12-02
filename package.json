@@ -1,0 +1,30 @@
+{
+  "name": "skystreet",
+  "version": "0.1.0",
+  "description": "Fly, swing and glide over a city in VR on Quest 3, right in the browser",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test tests/",
+    "smoke": "node tools/smoke.mjs https://localhost:4173 test",
+    "scenario": "node tools/scenario.mjs https://localhost:4173 test",
+    "trace:glide": "node tools/trace-glide.mjs",
+    "features": "node tools/features.mjs https://localhost:4173 test",
+    "flymap": "node scripts/flymap.mjs",
+    "map": "node scripts/build-osm-map.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "pngjs": "^7.0.0",
+    "puppeteer-core": "^25.19.0",
+    "vite": "^8.4.0"
+  },
+  "private": true
+}

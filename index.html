@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<meta name="theme-color" content="#11131a" />
+	<title>Skystreet</title>
+	<link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+	<div id="app"></div>
+
+	<div id="menu">
+		<main class="sheet">
+
+			<header class="hero">
+				<div>
+					<h1 class="logo">SKYSTREET</h1>
+					<p class="tagline">Полёты над городом в Quest 3</p>
+				</div>
+				<div class="hero-actions">
+					<button id="enter-vr" class="btn filled l grow" disabled><span class="icon">head_mounted_device</span><span class="label">Войти в VR</span></button>
+					<button id="play-pc" class="btn tonal l" disabled><span class="icon">sports_esports</span><span class="label">На ПК</span></button>
+				</div>
+				<p id="status" class="status busy" role="status">Загрузка</p>
+			</header>
+
+			<section class="section">
+				<div class="section-head"><span class="icon">map</span><div><h2>Карта</h2></div></div>
+				<div class="map-list" id="worlds">
+					<a class="map-card" data-world="test" href="?world=test">
+						<span class="tile"><span class="icon">location_city</span></span>
+						<span class="text"><span class="title">Тестовый город</span><span class="meta">Встроенный, с небоскрёбами</span></span>
+					</a>
+					<!-- установленные карты .flymap добавляет main.js -->
+				</div>
+				<details class="expander" id="map-add">
+					<summary><span class="icon">add</span>Добавить карту</summary>
+					<div class="body">
+						<div class="add-row">
+							<label class="btn tonal m file-btn"><span class="icon">upload_file</span>Файл .flymap<input type="file" id="map-file" accept=".flymap,.zip,application/zip" /></label>
+							<div class="search">
+								<span class="icon">link</span>
+								<input id="map-url" type="url" placeholder="Ссылка на .flymap" autocomplete="off" />
+								<button id="map-url-go" class="btn filled">Скачать</button>
+							</div>
+						</div>
+						<div class="storage" hidden><span id="map-storage"></span><span class="bar"><i id="map-storage-bar"></i></span></div>
+					</div>
+				</details>
+			</section>
+
+			<section class="section">
+				<div class="section-head"><span class="icon">rocket_launch</span><div><h2>Герой</h2><p>В VR меняется на экране левого запястья</p></div></div>
+				<div class="connected" id="modes">
+					<button class="seg" data-mode="odm"><span class="icon">swords</span>Разведчик<small>Свобода за стеной</small></button>
+					<button class="seg" data-mode="spider"><span class="icon">hub</span>Стенолаз<small>Дружелюбный сосед</small></button>
+					<button class="seg" data-mode="flight"><span class="icon">rocket_launch</span>Алый плащ<small>Это птица? Это самолёт?</small></button>
+					<button class="seg" data-mode="bat"><span class="icon">paragliding</span>Ночной страж<small>Сигнал на облаках</small></button>
+				</div>
+				<label class="switch-row">
+					<span class="text"><b>Комфорт-виньетка</b><span>Затемняет края при быстром движении, меньше укачивает</span></span>
+					<span class="switch"><input type="checkbox" id="comfort" checked /><span class="track"></span><span class="handle"><span class="icon">check</span></span></span>
+				</label>
+			</section>
+
+			<section class="section">
+				<div class="section-head"><span class="icon">tune</span><div><h2>Настройки</h2><p>Те же есть в меню внутри VR</p></div></div>
+				<p class="group-label">Что показывать</p>
+				<div class="chips" id="layers">
+					<label class="chip"><input type="checkbox" data-layer="roads" checked /><span class="icon">add_road</span>Дороги</label>
+					<label class="chip"><input type="checkbox" data-layer="lawns" checked /><span class="icon">park</span>Газоны</label>
+					<label class="chip"><input type="checkbox" data-layer="grass" checked /><span class="icon">grass</span>Трава 3D</label>
+					<label class="chip"><input type="checkbox" data-layer="fences" checked /><span class="icon">fence</span>Заборы</label>
+					<label class="chip"><input type="checkbox" data-layer="trees" checked /><span class="icon">forest</span>Деревья</label>
+				</div>
+				<p class="group-label">Звук</p>
+				<div class="sliders" id="volumes">
+					<label class="slider"><span class="row">Общая<span class="value"></span></span><input type="range" min="0" max="100" step="5" data-vol="master" /></label>
+					<label class="slider"><span class="row">Эффекты<span class="value"></span></span><input type="range" min="0" max="100" step="5" data-vol="sfx" /></label>
+					<label class="slider"><span class="row">Ветер и газ<span class="value"></span></span><input type="range" min="0" max="100" step="5" data-vol="wind" /></label>
+					<label class="slider"><span class="row">Моторы<span class="value"></span></span><input type="range" min="0" max="100" step="5" data-vol="engine" /></label>
+				</div>
+				<p class="group-label">Транспорт и паутина</p>
+				<div class="sliders" id="tuning">
+					<label class="slider"><span class="row">Сиденье ближе к ручкам<span class="value"></span></span><input type="range" min="-40" max="40" step="5" data-tune="fwd" /></label>
+					<label class="slider"><span class="row">Сиденье выше<span class="value"></span></span><input type="range" min="-40" max="40" step="5" data-tune="up" /></label>
+					<label class="slider"><span class="row">Дальность паутины<span class="value"></span></span><input type="range" min="30" max="200" step="10" data-tune="webRange" /></label>
+					<label class="slider"><span class="row">Длина нити<span class="value"></span></span><input type="range" min="10" max="150" step="10" data-tune="webLen" /></label>
+				</div>
+				<details class="expander">
+					<summary><span class="icon">palette</span>Полигоны: цвет и плотность</summary>
+					<div class="body"><div class="areas" id="areas"></div></div>
+				</details>
+			</section>
+
+			<details class="expander">
+				<summary><span class="icon">keyboard</span>Управление</summary>
+				<div class="body">
+					<div class="segmented">
+						<label><input type="radio" name="help" id="help-vr" checked /><span class="icon">head_mounted_device</span>Quest 3</label>
+						<label><input type="radio" name="help" id="help-pc" /><span class="icon">keyboard</span>ПК</label>
+					</div>
+					<div class="help">
+						<article>
+							<h3>Общее</h3>
+							<ul data-pf="vr">
+								<li><kbd>Левое запястье</kbd>герой и меню, жми пальцем правой руки</li>
+								<li><kbd>Левый стик</kbd>ходьба</li>
+								<li><kbd>Правый стик</kbd>поворот</li>
+								<li><kbd>B</kbd>сесть в транспорт или выйти</li>
+							</ul>
+							<ul data-pf="pc">
+								<li><kbd>Tab</kbd><kbd>M</kbd>меню</li>
+								<li><kbd>WASD</kbd>движение, мышью смотреть</li>
+								<li><kbd>1–4</kbd>герой</li>
+								<li><kbd>R</kbd>сесть в транспорт или выйти</li>
+								<li><kbd>Esc</kbd>пауза</li>
+							</ul>
+						</article>
+						<article>
+							<h3>Разведчик</h3>
+							<ul data-pf="vr">
+								<li><kbd>Хват</kbd>гарпун туда, куда указывает рука</li>
+								<li><kbd>Рывок на себя</kbd>бросок к якорю</li>
+								<li><kbd>Обе руки вместе</kbd>полёт в точку между гарпунами</li>
+								<li><kbd>Стик</kbd>газ, вбок на тросе облёт</li>
+								<li><kbd>Клик стика</kbd>рывок</li>
+								<li><kbd>Руки за спину</kbd>бег по земле</li>
+							</ul>
+							<ul data-pf="pc">
+								<li><kbd>ЛКМ</kbd><kbd>ПКМ</kbd>гарпуны</li>
+								<li><kbd>Shift</kbd>тянуть тросы</li>
+								<li><kbd>WASD</kbd>газ, A и D на тросе облёт</li>
+								<li><kbd>C</kbd>рывок</li>
+							</ul>
+						</article>
+						<article>
+							<h3>Стенолаз</h3>
+							<ul data-pf="vr">
+								<li><kbd>Курок</kbd>паутина, отпусти на взлёте</li>
+								<li><kbd>Хват</kbd>подтянуться, у стены ползти</li>
+								<li><kbd>A</kbd>прыжок</li>
+							</ul>
+							<ul data-pf="pc">
+								<li><kbd>ЛКМ</kbd><kbd>ПКМ</kbd>паутина</li>
+								<li><kbd>Shift</kbd>подтянуться</li>
+								<li><kbd>Пробел</kbd>прыжок</li>
+							</ul>
+						</article>
+						<article>
+							<h3>Алый плащ</h3>
+							<ul data-pf="vr">
+								<li><kbd>Курок</kbd>лететь, куда указывает рука</li>
+								<li><kbd>A</kbd>форсаж</li>
+								<li><kbd>Хват</kbd>тормоз, у стены прилипнуть</li>
+							</ul>
+							<ul data-pf="pc">
+								<li><kbd>ЛКМ</kbd>лететь по прицелу</li>
+								<li><kbd>Пробел</kbd>форсаж</li>
+								<li><kbd>Shift</kbd>тормоз, у стены ползти</li>
+							</ul>
+						</article>
+						<article>
+							<h3>Ночной страж</h3>
+							<ul data-pf="vr">
+								<li><kbd>Хват у правого бедра</kbd>взять крюкомёт</li>
+								<li><kbd>Курок</kbd>крюк тянет, пока держишь</li>
+								<li><kbd>Оба хвата</kbd>или руки в стороны: плащ</li>
+								<li><kbd>Хват у стены</kbd>ползти свободной рукой</li>
+							</ul>
+							<ul data-pf="pc">
+								<li><kbd>ЛКМ</kbd>крюк</li>
+								<li><kbd>Shift</kbd>в воздухе плащ, у стены ползти</li>
+								<li><kbd>A</kbd><kbd>D</kbd>крен</li>
+							</ul>
+						</article>
+						<article>
+							<h3>Транспорт и деревья</h3>
+							<ul data-pf="vr">
+								<li><kbd>Меню</kbd>машина, аэромобиль, вертолёт, самолёт, НЛО</li>
+								<li><kbd>Хват</kbd>руль, штурвал и рычаги в кабине</li>
+								<li><kbd>Сиденье</kbd>в настройках, если не достаёшь до ручек</li>
+								<li><kbd>Удар на скорости</kbd>валит дерево, клинок Разведчика тоже</li>
+							</ul>
+							<ul data-pf="pc">
+								<li><kbd>Меню</kbd>транспорт, подсказки появятся, когда сядешь</li>
+								<li><kbd>Удар на скорости</kbd>валит дерево</li>
+							</ul>
+						</article>
+					</div>
+				</div>
+			</details>
+
+			<p id="attribution" class="attribution"></p>
+		</main>
+	</div>
+
+	<div id="hud" hidden></div>
+	<div id="cross" hidden></div>
+
+	<script type="module" src="/src/main.js"></script>
+</body>
+</html>
