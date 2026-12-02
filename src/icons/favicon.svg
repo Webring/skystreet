@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+	<!-- Skystreet: улица между небоскрёбами на закате, над ней пролетает герой. Точка схода — (32, 40) -->
+	<defs>
+		<clipPath id="tile"><rect width="64" height="64" rx="14"/></clipPath>
+		<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+			<stop offset="0" stop-color="#ff8a5c"/>
+			<stop offset=".68" stop-color="#ffd2bd"/>
+		</linearGradient>
+	</defs>
+	<g clip-path="url(#tile)">
+		<rect width="64" height="64" fill="url(#sky)"/>
+		<path d="M25 44V30h4v14zm4 0V23h4v21zm4 0V33h5v11z" fill="#b5806c"/>
+		<path d="M0-2 25 25v19L0 66z" fill="#11131a"/>
+		<path d="M64-2 39 19v25l25 22z" fill="#1f2433"/>
+		<g fill="none" stroke-width="1.2">
+			<path d="M7 5.6v54.4m7-46.5v40.4m6-34v34.9M0 18l25 17M0 34l25 7M0 50l25-3" stroke="#262b3b"/>
+			<path d="M57 4.1v55.8m-7-49.7v45.5m-6-40.3v35M64 16 39 30M64 32l-25 6m25 10-25-1" stroke="#323a52"/>
+		</g>
+		<path d="M-2 66 25 44h14l27 22z" fill="#0b0d12"/>
+		<path d="M31.4 46h1.2l.6 4h-2.4zm-.8 7h2.8l1 7h-4.8z" fill="#ffb59a"/>
+		<path d="M14 26Q30 8 47 13" fill="none" stroke="#fff4ee" stroke-width="3" stroke-linecap="round"/>
+		<circle cx="47" cy="13" r="4.5" fill="#fff4ee"/>
+	</g>
+</svg>
