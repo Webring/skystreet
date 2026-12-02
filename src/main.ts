@@ -1060,7 +1060,7 @@ desktop.onKey = ( code ) => {
 
 	const n = [ 'Digit1', 'Digit2', 'Digit3', 'Digit4' ].indexOf( code );
 	if ( n >= 0 ) sim?.setMode( MODE_ORDER[ n ] );
-	if ( code === 'KeyH' && ( seated?.kind === 'car' || seated?.kind === 'flycar' ) ) audio.horn();
+	if ( code === 'KeyH' && seated?.car ) audio.horn();
 
 };
 
@@ -1614,7 +1614,8 @@ function update( dt: number ) {
 		const p = seated.phys;
 		const k = seated.kind;
 		const plane = k === 'plane' || ( k === 'flycar' && ( p as FlyCarPhysics ).mode === 'fly' );
-		const rpm = k === 'heli' ? ( p as HeliPhysics ).rotor : k === 'plane' ? ( p as AeroPhysics ).rpm / 2750 : plane ? 0.3 + 0.7 * ( p as FlyCarPhysics ).air.throttle : Math.min( 1, p.speed / ( k === 'ufo' ? 60 : 40 ) );
+		const car = seated.car;
+		const rpm = k === 'heli' ? ( p as HeliPhysics ).rotor : k === 'plane' ? ( p as AeroPhysics ).rpm / 2750 : plane ? 0.3 + 0.7 * ( p as FlyCarPhysics ).air.throttle : car ? Math.min( 1.25, car.rpm / car.c.redline ) : Math.min( 1, p.speed / 60 );
 		const load = k === 'heli' ? ( seated.ctl.collective || 0 ) : k === 'ufo' ? ( seated.ctl.boost ? 1 : 0.3 ) : ( seated.ctl.throttle || 0 );
 		audio.engine( active ? ( k === 'flycar' ? ( plane ? 'plane' : 'car' ) : k ) : null, rpm, load );
 		audio.update( active ? p.speed * 0.5 : 0, false );

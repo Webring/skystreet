@@ -451,7 +451,51 @@ function tach( r: number ): Gauge {
 
 }
 
-const MAKERS: Record<string, Maker> = { asi, attitude, altimeter, vsi, heading, turn: turnCoordinator, tach };
+function speedo( r: number ): Gauge {
+
+	const angleOf = ( v: number ) => ( - 135 + ( v / 220 ) * 270 ) * DEG;
+	const map = dial( ( x ) => {
+
+		ticks( x, { from: 0, to: 220, step: 10, major: 20, angleOf, label: ( v ) => `${v}` } );
+		caption( x, 'км/ч', 46, 'bold 18px sans-serif' );
+
+	} );
+	const g = new THREE.Group();
+	g.add( face( r, map ) );
+	const n = needle( r * 0.86, 0.006, 0xff7a3a );
+	g.add( n, cap( r ) );
+	return { node: g, update( s ) {
+
+		n.rotation.z = - angleOf( THREE.MathUtils.clamp( Math.abs( s.fwd ) * 3.6, 0, 225 ) );
+
+	} };
+
+}
+
+function revs( r: number ): Gauge {
+
+	const angleOf = ( v: number ) => ( - 135 + ( v / 8000 ) * 270 ) * DEG;
+	const map = dial( ( x ) => {
+
+		arc( x, angleOf( 6500 ), angleOf( 8000 ), 110, 9, '#e23b2b' );
+		ticks( x, { from: 0, to: 8000, step: 500, major: 1000, angleOf, label: ( v ) => `${v / 1000}` } );
+		caption( x, 'об/мин', 40, 'bold 15px sans-serif' );
+		caption( x, '×1000', 60, '13px sans-serif', '#9fb6cc' );
+
+	} );
+	const g = new THREE.Group();
+	g.add( face( r, map ) );
+	const n = needle( r * 0.86, 0.006, 0xff7a3a );
+	g.add( n, cap( r ) );
+	return { node: g, update( s ) {
+
+		n.rotation.z = - angleOf( THREE.MathUtils.clamp( s.rpm, 0, 8300 ) );
+
+	} };
+
+}
+
+const MAKERS: Record<string, Maker> = { asi, attitude, altimeter, vsi, heading, turn: turnCoordinator, tach, speedo, revs };
 
 // Панель: список приборов с позициями (м, в плоскости панели). Возвращает { node, update(state) }
 export function makePanel( items: PanelItem[], { r = 0.045 } = {} ) {
@@ -487,6 +531,7 @@ const _r = new THREE.Vector3();
 export class FlightState {
 
 	speed: number;
+	fwd: number;
 	alt: number;
 	vs: number;
 	pitch: number;
@@ -499,7 +544,7 @@ export class FlightState {
 
 	constructor() {
 
-		this.speed = 0; this.alt = 0; this.vs = 0; this.pitch = 0; this.roll = 0;
+		this.speed = 0; this.fwd = 0; this.alt = 0; this.vs = 0; this.pitch = 0; this.roll = 0;
 		this.heading = 0; this.turnRate = 0; this.slip = 0; this.rpm = 0;
 		this.prevYaw = null;
 
@@ -511,7 +556,8 @@ export class FlightState {
 		this.pitch = _e.x;
 		this.roll = - _e.z; // + — правый крен
 		_f.set( 0, 0, - 1 ).applyQuaternion( body.quat );
-		this.speed = Math.max( 0, body.vel.dot( _f ) );
+		this.fwd = body.vel.dot( _f );
+		this.speed = Math.max( 0, this.fwd );
 		this.alt = altM;
 		this.vs += ( body.vel.y - this.vs ) * Math.min( 1, dt * 3 ); // у вариометра есть инерция
 		this.heading = Math.atan2( _f.x, - _f.z ); // по часовой от «севера» (−Z)

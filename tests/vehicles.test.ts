@@ -272,3 +272,22 @@ test( 'Руль: провернул дальше упора - руль стои�
 	assert.ok( ! wheel.atStop( 0 ) );
 
 } );
+
+test( 'Автомат: передачи переключаются сами, обороты в рабочем диапазоне', () => {
+
+	const world = bigWorld();
+	const car = new CarPhysics();
+	car.place( new THREE.Vector3( 0, 0.8, 0 ), 0 );
+	run( world, car, {}, 1 );
+	const gears = new Set<number>();
+	run( world, car, { throttle: 1 }, 15, () => {
+
+		gears.add( car.gear );
+		assert.ok( car.rpm < car.c.limiter + 1, `не выше отсечки: ${car.rpm.toFixed( 0 )}` );
+
+	} );
+	assert.deepEqual( [ ...gears ].sort(), [ 1, 2, 3, 4, 5 ] );
+	run( world, car, { brake: 1 }, 6 );
+	assert.equal( car.gear, - 1, 'держишь тормоз - задний ход' );
+
+} );

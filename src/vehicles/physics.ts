@@ -23,6 +23,7 @@ export interface VehicleControls {
 	roll?: number;
 	flaps?: number;
 	wings?: boolean;
+	gear?: number;
 }
 
 // Параметры крыла: у самолёта есть закрылки и автомат скорости, у аэромобиля — нет
@@ -128,6 +129,12 @@ export class CarPhysics extends Body {
 	fwdSpeed: number;
 	wheelSpin: number;
 	contacts: number;
+	manual: boolean;
+	gear: number;
+	rpm: number;
+	revCut: boolean;
+	overRev: boolean;
+	cutTime: number;
 
 	constructor( cfg: Config = CFG ) {
 
@@ -141,6 +148,12 @@ export class CarPhysics extends Body {
 		this.fwdSpeed = 0;
 		this.wheelSpin = 0;
 		this.contacts = 0;
+		this.manual = false;
+		this.gear = 1;
+		this.rpm = this.c.idleRpm;
+		this.revCut = false;
+		this.overRev = false;
+		this.cutTime = 0;
 
 	}
 
@@ -151,6 +164,7 @@ export class CarPhysics extends Body {
 		this.vel.set( 0, 0, 0 );
 		this.up.set( 0, 1, 0 );
 		this.steer = this.yawRate = 0;
+		this.rpm = this.c.idleRpm;
 		this.updateQuat();
 
 	}
@@ -168,10 +182,85 @@ export class CarPhysics extends Body {
 	// ctl: { throttle 0..1, brake 0..1, steer -1..1 (+ вправо), handbrake }
 	step( world: CollisionWorld, ctl: VehicleControls, dt: number ) {
 
+		if ( this.manual && ctl.gear !== undefined ) this.gear = ctl.gear;
 		const n = THREE.MathUtils.clamp( Math.ceil( this.speed * dt / 0.25 ), 1, 10 );
 		this.impact = 0;
 		for ( let i = 0; i < n; i ++ ) this.substep( world, ctl, dt / n );
 		this.wheelSpin += ( this.fwdSpeed / 0.34 ) * dt;
+		this.updateEngine( ctl.throttle || 0, ctl.brake || 0, dt );
+
+	}
+
+	wheelRpm( vf: number, gear: number ) {
+
+		const c = this.c;
+		const ratio = gear < 0 ? c.reverseGear : gear > 0 ? c.gears[ gear - 1 ] : 0;
+		return Math.abs( vf ) / c.wheelRadius * ratio * 60 / ( 2 * Math.PI );
+
+	}
+
+	torque( rpm: number ) {
+
+		const c = this.c;
+		if ( rpm >= c.limiter ) return 0;
+		if ( rpm < c.peakRpm ) return 0.55 + 0.45 * Math.sin( THREE.MathUtils.clamp( ( rpm - c.idleRpm ) / ( c.peakRpm - c.idleRpm ), 0, 1 ) * Math.PI / 2 );
+		return 1 - 0.25 * ( ( rpm - c.peakRpm ) / ( c.redline - c.peakRpm ) ) ** 2;
+
+	}
+
+	updateEngine( throttle: number, brake: number, dt: number ) {
+
+		const c = this.c;
+		if ( ! this.manual ) {
+
+			if ( this.fwdSpeed < - 0.5 ) this.gear = - 1;
+			else {
+
+				if ( this.gear < 1 ) this.gear = 1;
+				const rpm = this.wheelRpm( this.fwdSpeed, this.gear );
+				if ( rpm > 2500 + 3500 * throttle && this.gear < c.gears.length ) this.gear ++;
+				else if ( rpm < 1200 + 1800 * throttle && this.gear > 1 ) this.gear --;
+
+			}
+
+		}
+
+		const t = ! this.manual && this.gear < 0 ? brake : throttle;
+		const launch = c.idleRpm + t * c.launchRpm;
+		const inGear = this.gear !== 0 && this.grounded;
+		const wheel = inGear && this.fwdSpeed * Math.sign( this.gear ) > 0 ? this.wheelRpm( this.fwdSpeed, this.gear ) : 0;
+		let target = inGear ? Math.max( wheel, launch ) : c.idleRpm + t * ( c.limiter - c.idleRpm );
+		this.overRev = wheel > c.limiter + 200;
+		this.revCut = t > 0.1 && target >= c.limiter - 1 && ! this.overRev;
+		if ( this.revCut ) {
+
+			this.cutTime += dt;
+			target = c.limiter - ( Math.floor( this.cutTime / 0.06 ) % 2 ) * 250;
+
+		}
+
+		this.rpm += ( target - this.rpm ) * ( 1 - Math.exp( - dt * ( inGear && wheel >= launch ? 25 : 8 ) ) );
+
+	}
+
+	manualDrive( ctl: VehicleControls, vf: number, h: number ) {
+
+		const c = this.c;
+		const throttle = ctl.throttle || 0;
+		const brake = ctl.brake || 0;
+		if ( brake > 0 ) _acc.addScaledVector( _f, - Math.sign( vf ) * Math.min( Math.abs( vf ) / h, brake * c.brake ) );
+		if ( ! this.gear ) return;
+		const dir = Math.sign( this.gear );
+		const pull = ( this.gear < 0 ? c.reverseGear : c.gears[ this.gear - 1 ] ) / c.gears[ 0 ] * c.pull;
+		const wheel = vf * dir > 0 ? this.wheelRpm( vf, this.gear ) : 0;
+		const launch = c.idleRpm + throttle * c.launchRpm;
+		_acc.addScaledVector( _f, dir * throttle * c.engine * pull * this.torque( Math.max( wheel, launch ) ) );
+		if ( wheel > launch ) {
+
+			const drag = c.engineBrake * pull * Math.min( wheel, c.limiter ) / c.redline * ( 1 - throttle ) + c.overRevBrake * pull * Math.max( 0, wheel - c.limiter ) / 1000;
+			_acc.addScaledVector( _f, - dir * Math.min( drag, 9, Math.abs( vf ) / h ) );
+
+		}
 
 	}
 
@@ -248,12 +337,17 @@ export class CarPhysics extends Body {
 		this.fwdSpeed = vf;
 		if ( this.grounded ) {
 
-			_acc.addScaledVector( _f, ( ctl.throttle || 0 ) * c.engine * Math.max( 0, 1 - vf / c.maxSpeed ) );
-			const brake = ctl.brake || 0;
-			if ( brake > 0 ) {
+			if ( this.manual ) this.manualDrive( ctl, vf, h );
+			else {
 
-				if ( vf > 0.5 ) _acc.addScaledVector( _f, - brake * c.brake );
-				else _acc.addScaledVector( _f, - brake * c.reverse * Math.max( 0, 1 + vf / c.maxReverse ) );
+				_acc.addScaledVector( _f, ( ctl.throttle || 0 ) * c.engine * Math.max( 0, 1 - vf / c.maxSpeed ) );
+				const brake = ctl.brake || 0;
+				if ( brake > 0 ) {
+
+					if ( vf > 0.5 ) _acc.addScaledVector( _f, - brake * c.brake );
+					else _acc.addScaledVector( _f, - brake * c.reverse * Math.max( 0, 1 + vf / c.maxReverse ) );
+
+				}
 
 			}
 

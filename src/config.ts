@@ -162,6 +162,17 @@ export const CFG = {
 		maxLateral: 13, // м/с² — дальше занос
 		maxSteer: 0.55, // рад
 		steerRate: 3,
+		wheelRadius: 0.34,
+		gears: [ 18.5, 11.1, 7.9, 6.2, 4.9 ],
+		reverseGear: 16,
+		pull: 1.1,
+		idleRpm: 900,
+		peakRpm: 4000,
+		redline: 6500,
+		limiter: 7000,
+		launchRpm: 1600,
+		engineBrake: 1.5,
+		overRevBrake: 4,
 		hull: [ [ 0, 0.42, - 1.35, 0.72 ], [ 0, 0.42, 0, 0.75 ], [ 0, 0.42, 1.35, 0.72 ] ] satisfies HullSphere[], // x, y, z, r
 	},
 	heli: {

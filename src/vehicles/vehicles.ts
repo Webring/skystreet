@@ -130,7 +130,20 @@ function carBody( g: THREE.Group, paint: THREE.Material, { travel = 0 } = {} ) {
 	screen.mesh.position.set( 0.02, 0.235, - 0.63 ); // по центру торпедо — руль не закрывает
 	screen.mesh.rotation.x = - 0.75;
 	g.add( screen.mesh );
-	return { wheels, wheel, screen };
+	const cluster = makePanel( [
+		{ type: 'speedo', x: - 0.075, y: 0 },
+		{ type: 'revs', x: 0.075, y: 0 },
+	], { r: 0.05 } );
+	cluster.node.position.set( - 0.38, 0.31, - 0.64 );
+	cluster.node.rotation.x = - 0.33;
+	g.add( cluster.node );
+	const dash = makeScreen( 0.044, 0.05 );
+	dash.mesh.position.set( - 0.38, 0.31, - 0.6385 );
+	dash.mesh.rotation.x = - 0.33;
+	g.add( dash.mesh );
+	box( g, 0.34, 0.15, 0.04, DARK, - 0.38, 0.303, - 0.661, 0.01 ).rotation.x = - 0.33;
+	box( g, 0.36, 0.02, 0.08, TRIM, - 0.38, 0.402, - 0.64, 0.008 ).rotation.x = - 0.33;
+	return { wheels, wheel, screen, cluster, dash };
 
 }
 
@@ -391,6 +404,7 @@ export class Vehicle {
 	onButton?: ( b: PokeButton ) => void;
 	onWings?: ( on: boolean ) => void;
 	onFlaps?: ( v: number ) => void;
+	dashKey: string;
 
 	// Части модели — из build*() через Object.assign. Общие есть у всех, остальные — только у своего вида.
 	group!: THREE.Group;
@@ -403,6 +417,8 @@ export class Vehicle {
 	gauges?: ReturnType<typeof makePanel>;
 	wheels!: CarWheel[]; // машина, аэромобиль
 	wheel!: WheelControl;
+	cluster!: ReturnType<typeof makePanel>;
+	dash!: Screen;
 	flyWings!: { pivot: THREE.Group; side: number }[]; // аэромобиль
 	flame!: THREE.Mesh;
 	nozzle!: THREE.Group;
@@ -442,6 +458,15 @@ export class Vehicle {
 		this.time = 0;
 		this.wingsWanted = false;
 		this.flight = new FlightState(); // для стрелочных приборов
+		this.dashKey = '';
+
+	}
+
+	get car() {
+
+		if ( this.kind === 'car' ) return this.phys as CarPhysics;
+		if ( this.kind === 'flycar' ) return ( this.phys as FlyCarPhysics ).car;
+		return null;
 
 	}
 
@@ -579,7 +604,7 @@ export class Vehicle {
 		const L = input.hands[ 0 ], R = input.hands[ 1 ];
 		const ctl = this.ctl;
 		const p = this.phys;
-		if ( this.kind === 'car' || this.kind === 'flycar' ) {
+		if ( this.car ) {
 
 			const flying = this.kind === 'flycar' && ( p as FlyCarPhysics ).mode === 'fly';
 			if ( this.kind === 'flycar' && ( keys ? input.xDown : input.aDown ) ) this.toggleWings(); // A в шлеме, F на ПК
@@ -703,7 +728,7 @@ export class Vehicle {
 
 	idleControls( dt: number ) {
 
-		if ( this.kind === 'car' || this.kind === 'flycar' ) {
+		if ( this.car ) {
 
 			this.ctl = { handbrake: true, brake: 0.3, wings: this.wingsWanted, throttle: 0 };
 			this.wheel.update( dt, 0 );
@@ -749,9 +774,9 @@ export class Vehicle {
 		this.time += dt;
 		this.group.position.copy( p.pos );
 		this.group.quaternion.copy( p.quat );
-		if ( this.kind === 'car' || this.kind === 'flycar' ) {
+		if ( this.car ) {
 
-			const car = this.kind === 'car' ? p as CarPhysics : ( p as FlyCarPhysics ).car;
+			const car = this.car;
 			for ( const w of this.wheels ) {
 
 				w.spin.rotation.x = - car.wheelSpin;
@@ -802,11 +827,14 @@ export class Vehicle {
 		}
 
 		// стрелочные приборы — каждый кадр (двигаются только стрелки)
-		if ( this.gauges && this.occupied ) {
+		if ( ( this.gauges || this.cluster ) && this.occupied ) {
 
 			const body = this.kind === 'flycar' ? ( p as FlyCarPhysics ).body : p;
-			const rpm = this.kind === 'plane' ? ( p as AeroPhysics ).rpm : 0;
-			this.gauges.update( this.flight.read( body, this.altM ?? 0, dt, rpm ) );
+			const rpm = this.kind === 'plane' ? ( p as AeroPhysics ).rpm : this.flying ? 900 + 5600 * ( p as FlyCarPhysics ).air.throttle : this.car?.rpm ?? 0;
+			const state = this.flight.read( body, this.altM ?? 0, dt, rpm );
+			this.gauges?.update( state );
+			this.cluster?.update( state );
+			if ( this.dash ) this.drawDash();
 
 		}
 
@@ -818,6 +846,64 @@ export class Vehicle {
 			this.drawScreen();
 
 		}
+
+	}
+
+	get flying() {
+
+		return this.kind === 'flycar' && ( this.phys as FlyCarPhysics ).mode === 'fly';
+
+	}
+
+	gearLabel() {
+
+		const car = this.car;
+		if ( ! car || this.flying ) return '–';
+		if ( car.gear < 0 ) return 'R';
+		if ( ! car.gear ) return 'N';
+		return car.manual ? `${car.gear}` : 'D';
+
+	}
+
+	drawDash() {
+
+		const car = this.car!;
+		const blink = Math.floor( this.time * 4 ) % 2 === 0;
+		const shift = car.manual && car.gear > 0 && car.gear < car.c.gears.length && car.rpm > car.c.redline - 400;
+		const brake = !! this.ctl.handbrake;
+		const key = `${this.gearLabel()}|${brake}|${shift}|${car.overRev && blink}`;
+		if ( key === this.dashKey ) return;
+		this.dashKey = key;
+		const { ctx: c, canvas, tex } = this.dash;
+		const W = canvas.width, H = canvas.height;
+		c.fillStyle = '#0b0d10';
+		c.fillRect( 0, 0, W, H );
+		c.textAlign = 'center';
+		c.textBaseline = 'middle';
+		c.fillStyle = car.overRev && blink ? '#ff4a3a' : '#ffd36b';
+		c.font = `bold ${Math.round( H * 0.5 )}px sans-serif`;
+		c.fillText( this.gearLabel(), W / 2, H * 0.37 );
+		if ( brake ) {
+
+			c.fillStyle = '#ff4a3a';
+			c.font = `bold ${Math.round( H * 0.16 )}px sans-serif`;
+			c.fillText( '(P)', W * 0.3, H * 0.82 );
+
+		}
+
+		if ( shift ) {
+
+			c.fillStyle = '#46e07a';
+			c.beginPath();
+			c.moveTo( W * 0.7, H * 0.72 );
+			c.lineTo( W * 0.82, H * 0.9 );
+			c.lineTo( W * 0.58, H * 0.9 );
+			c.closePath();
+			c.fill();
+
+		}
+
+		tex.needsUpdate = true;
 
 	}
 
