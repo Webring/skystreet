@@ -19,13 +19,27 @@ interface CarWheel { node: THREE.Group; spin: THREE.Group; front: boolean }
 
 const _hand = new THREE.Vector3();
 
-const CAR_COLORS = [ 0x2f6fb3, 0xc9ccd1, 0xb33a2f, 0x2f8f5a, 0xe0b23a, 0x6a4fa3 ];
+const CAR_COLORS = [
+	0x2f6fb3, 0xc9ccd1, 0xb33a2f, 0x2f8f5a, 0xe0b23a, 0x6a4fa3, 0xf2f2f0, 0x1b1c1f,
+	0x5a5e66, 0x1f3a6b, 0x7a1f2b, 0x6b7440, 0xe0702a, 0x1f8a8a, 0xcbb592, 0x7fb6dc,
+];
+let lastPaint = - 1;
+
+function randomPaint() {
+
+	let i = lastPaint;
+	while ( i === lastPaint ) i = Math.floor( Math.random() * CAR_COLORS.length );
+	lastPaint = i;
+	const color = new THREE.Color( CAR_COLORS[ i ] ).offsetHSL( ( Math.random() - 0.5 ) * 0.03, ( Math.random() - 0.5 ) * 0.1, ( Math.random() - 0.5 ) * 0.08 );
+	return lam( color.getHex() );
+
+}
 
 // ---------- Модели ----------
 function buildCar() {
 
 	const g = new THREE.Group();
-	const paint = lam( CAR_COLORS[ Math.floor( Math.random() * CAR_COLORS.length ) ] );
+	const paint = randomPaint();
 	const parts = carBody( g, paint );
 	return {
 		group: g, ...parts, controls: [ parts.wheel ],
@@ -126,7 +140,7 @@ function carBody( g: THREE.Group, paint: THREE.Material, { travel = 0 } = {} ) {
 function buildFlyCar() {
 
 	const g = new THREE.Group();
-	const paint = lam( CAR_COLORS[ Math.floor( Math.random() * CAR_COLORS.length ) ] ), accent = lam( 0xe07a24 );
+	const paint = randomPaint(), accent = lam( 0xe07a24 );
 	const parts = carBody( g, paint, { travel: 0.08 } );
 	// сопло: прячется в задний бампер
 	const nozzle = new THREE.Group();
@@ -159,7 +173,8 @@ function buildFlyCar() {
 	box( fin, 0.065, 0.16, 0.56, accent, 0, 0.62, 0 );
 	g.add( fin );
 
-	const wingsButton = new PokeButton( { pos: new THREE.Vector3( 0.36, 0.24, - 0.64 ), size: 0.06, color: 0xe07a24 } );
+	const wingsButton = new PokeButton( { pos: new THREE.Vector3( - 0.12, 0.17, - 0.52 ), size: 0.06, color: 0xe07a24 } );
+	box( g, 0.09, 0.05, 0.12, TRIM, - 0.12, 0.14, - 0.545, 0.015 );
 	g.add( wingsButton.node );
 	// РУД между креслами: от себя — больше тяги, остаётся где оставил (на дороге — круиз, тормоз сбрасывает)
 	const throttle = new LinearLever( {
