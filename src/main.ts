@@ -18,6 +18,10 @@ import { createTestCity } from './world/testCity.ts';
 import { createPackageWorld } from './world/osmWorld.ts';
 import { openFlymap } from './world/flymap/package.ts';
 import { listMaps, getMap, installMap, deleteMap, downloadMap, storageInfo } from './world/flymap/store.ts';
+import { ModManager } from './mods/manager.ts';
+import { formatKeyLabel } from './mods/api.ts';
+import { downloadMod } from './mods/store.ts';
+import type { ModManifest } from './mods/format.ts';
 import { VehicleManager } from './vehicles/manager.ts';
 import type { Vehicle, VehicleKind } from './vehicles/vehicles.ts';
 import type { AeroPhysics, FlyCarPhysics, HeliPhysics } from './vehicles/physics.ts';
@@ -33,6 +37,7 @@ import type { Manifest } from './world/flymap/format.ts';
 import { VEHICLE_HINTS } from './vehicles/vehicles.ts';
 import { AREA_TYPES } from './world/landcover.ts';
 import { VRMenu, AREA_LABELS } from './render/vrMenu.ts';
+import { ActionWheel } from './render/actionWheel.ts';
 import { parseHints, onFonts } from './ui/m3.ts';
 
 // Ручки для автотестов и скриншотов (tools/*.ts): объект собирает loadWorld(), внутри — всё подряд.
@@ -52,6 +57,7 @@ interface GameDebug {
 	hands: HandModel[];
 	cape: Cape;
 	menu: VRMenu;
+	wheel: ActionWheel;
 	wrist: WristPanel;
 	belt: Belt;
 	banner: Banner;
@@ -63,6 +69,13 @@ interface GameDebug {
 	closeMenu: typeof closeMenu;
 	switchWorld: typeof switchWorld;
 	installMapFromUrl( url: string ): Promise<Manifest | null>;
+	mods: {
+		list(): ReturnType<ModManager['list']>;
+		actions(): ReturnType<ModManager['actions']>;
+		runAction( id: string ): boolean;
+		installFromUrl( url: string ): Promise<ModManifest | null>;
+		setEnabled( id: string, on: boolean ): Promise<boolean>;
+	};
 	worldInfo(): {
 		id: string; name?: string; buildings?: number; attribution?: string;
 		imagery: { source: string | null; zoom: number | null } | null;
@@ -154,6 +167,7 @@ const $ = <T extends HTMLElement = HTMLElement>( id: string ) => document.getEle
 const ui = {
 	menu: $( 'menu' ), status: $( 'status' ), enterVR: $<HTMLButtonElement>( 'enter-vr' ), playPC: $<HTMLButtonElement>( 'play-pc' ),
 	hud: $( 'hud' ), cross: $( 'cross' ), attribution: $( 'attribution' ), comfort: $<HTMLInputElement>( 'comfort' ),
+	modAdd: $<HTMLDetailsElement>( 'mod-add' ), modUrl: $<HTMLInputElement>( 'mod-url' ),
 };
 
 const MODE_HINTS: Record<'vr' | 'pc', Record<string, string>> = {
@@ -232,6 +246,8 @@ const cape = new Cape();
 scene.add( cape.mesh );
 const menu = new VRMenu();
 scene.add( ...menu.objects );
+const actionWheel = new ActionWheel();
+rig.add( actionWheel.mesh );
 
 const cables = [ new Cable(), new Cable() ];
 for ( const c of cables ) scene.add( c.group );
@@ -251,10 +267,39 @@ const prevHeadLocal = new THREE.Vector3();
 let hadHead = false;
 let snapReady = true;
 let maskTriggers = false;
+let maskSticks = false;
 let nearVehicle: Vehicle | null = null;
 let loading = false;
 let seatDrift = 0; // сколько секунд голова не на высоте сиденья (сел/встал в комнате)
 let pendingTurn = 0; // поворот вида на углу стены, который ещё не применили
+
+const modManager = new ModManager( {
+	scene,
+	renderer,
+	camera,
+	menu,
+	audio,
+	banner,
+	CFG,
+	getWorld: () => world,
+	getSim: () => sim,
+	getVehicles: () => vehicles,
+	getSeated: () => seated,
+	getLookDirection: ( out ) => {
+
+		if ( sim ) return out.copy( input.head.fwd );
+		return camera.getWorldDirection( out );
+
+	},
+	getGame: () => window.__game,
+	onModsChange: () => {
+
+		refreshMods();
+		hudTimer = 0;
+		if ( menu.open ) menu.setState( menuState() );
+
+	},
+} );
 
 // Строка состояния: идёт работа — фигура-индикатор, ошибка (текст с «⚠») — красная плашка
 function setStatus( text: string ) {
@@ -269,7 +314,10 @@ function setStatus( text: string ) {
 // Выгрузить текущий мир (геометрию и текстуры), транспорт — тоже
 function disposeWorld() {
 
+	if ( actionWheel.open ) actionWheel.cancel();
+	maskSticks = false;
 	if ( ! world ) return;
+	modManager.notifyWorldUnload();
 	if ( seated ) exitVehicle();
 	vehicles?.clear();
 	scene.remove( world.group );
@@ -389,9 +437,16 @@ async function loadWorld() {
 	updateVRButton();
 	// ручки для автотестов (tools/smoke.ts, tools/scenario.ts)
 	window.__game = {
-		sim, world, input, renderer, camera, scene, rig, desktop, cables, advance, vehicles, menu, hands, cape,
+		sim, world, input, renderer, camera, scene, rig, desktop, cables, advance, vehicles, menu, wheel: actionWheel, hands, cape,
 		menuAction, enterVehicle, exitVehicle, openMenu, closeMenu, switchWorld, wrist, belt, banner,
 		installMapFromUrl: ( url: string ) => addMap( () => downloadMap( url ), 'Скачиваю карту' ),
+		mods: {
+			list: () => modManager.list(),
+			actions: () => modManager.actions(),
+			runAction: ( id: string ) => modManager.runAction( id ),
+			installFromUrl: ( url: string ) => addMod( () => downloadMod( url ), 'Скачиваю мод' ),
+			setEnabled: ( id: string, on: boolean ) => modManager.setEnabled( id, on ),
+		},
 		worldInfo: () => ( {
 			id: worldId, name: world?.name, buildings: world?.buildingCount, attribution: world?.attribution,
 			imagery: world?.imagery ? { ...world.imagery } : null,
@@ -411,6 +466,7 @@ async function loadWorld() {
 
 		},
 	};
+	modManager.notifyWorldLoad( world );
 
 }
 
@@ -586,6 +642,9 @@ function menuState(): MenuState {
 		world: worldId,
 		worldTitle: mapTitle( worldId ),
 		maps: [ { id: 'test', title: BUILTIN_MAPS.test }, ...installedMaps.map( ( m ) => ( { id: m.id, title: m.title } ) ) ],
+		modActions: modManager.actions().map( ( a ) => ( { id: a.fullId, label: a.label, icon: a.icon, key: a.key } ) ),
+		mods: modManager.list().map( ( m ) => ( { id: m.id, title: m.title, enabled: m.enabled } ) ),
+		safeMode: modManager.safeMode,
 		loading,
 		layers: { ...settings.layers },
 		vol: { ...settings.vol },
@@ -714,6 +773,23 @@ function menuAction( id: string ) {
 		case 'map':
 			switchWorld( arg );
 			return;
+		case 'modact':
+			modManager.runAction( id.slice( 7 ) );
+			closeMenu();
+			return;
+		case 'modtoggle': {
+
+			if ( modManager.safeMode ) return;
+			const modId = id.slice( 10 );
+			const cur = modManager.list().find( ( m ) => m.id === modId );
+			if ( cur ) modManager.setEnabled( modId, ! cur.enabled ).then( () => {
+
+				if ( menu.open ) menu.setState( menuState() );
+
+			} );
+			return;
+
+		}
 		case 'exit-vr':
 			closeMenu();
 			renderer.xr.getSession()?.end();
@@ -926,6 +1002,105 @@ $( 'map-url-go' ).addEventListener( 'click', async () => {
 
 } );
 
+// ---------- Моды .flymod ----------
+function refreshMods() {
+
+	const box = document.getElementById( 'mods' );
+	if ( ! box ) return;
+	box.innerHTML = '';
+	const list = modManager.list();
+	if ( ! list.length ) {
+
+		const empty = el( 'div', 'map-card mod-off',
+			el( 'span', 'tile', el( 'span', 'icon', 'hub' ) ),
+			el( 'span', 'text', el( 'span', 'title', 'Модов нет' ), el( 'span', 'meta', 'Добавь файл .flymod или ссылку ниже' ) ),
+		);
+		box.append( empty );
+		return;
+
+	}
+
+	for ( const m of list ) {
+
+		const card = document.createElement( 'div' );
+		card.className = 'map-card' + ( m.enabled ? ' active' : ' mod-off' );
+		card.dataset.mod = m.id;
+		const tile = el( 'span', 'tile', el( 'span', 'icon', 'hub' ) );
+		const metaParts = [ m.description, m.author, m.modVersion ? `v${m.modVersion}` : '', m.size ? mbText( m.size ) : '', m.error ? `⚠ ${m.error}` : '' ].filter( Boolean );
+		const text = el( 'span', 'text', el( 'span', 'title', m.title ), el( 'span', 'meta', metaParts.join( ' · ' ) ) );
+
+		const sw = document.createElement( 'label' );
+		sw.className = 'switch';
+		const chk = document.createElement( 'input' );
+		chk.type = 'checkbox';
+		chk.checked = m.enabled;
+		chk.disabled = modManager.safeMode;
+		chk.title = m.enabled ? 'Выключить мод' : 'Включить мод';
+		chk.addEventListener( 'change', async () => {
+
+			await modManager.setEnabled( m.id, chk.checked );
+			refreshMods();
+
+		} );
+		sw.append( chk, el( 'span', 'track' ), el( 'span', 'handle', el( 'span', 'icon', 'check' ) ) );
+
+		const del = el( 'button', 'icon-btn danger', el( 'span', 'icon', 'delete' ) );
+		del.title = 'Удалить мод из браузера';
+		del.addEventListener( 'click', async ( e ) => {
+
+			e.preventDefault();
+			e.stopPropagation();
+			if ( ! confirm( `Удалить мод «${m.title}» из этого браузера?` ) ) return;
+			await modManager.uninstall( m.id );
+			refreshMods();
+
+		} );
+		card.append( tile, text, sw, del );
+
+		box.append( card );
+
+	}
+
+}
+
+async function addMod( getBlob: () => Promise<Blob>, label: string ): Promise<ModManifest | null> {
+
+	try {
+
+		setStatus( `${label}…` );
+		const blob = await getBlob();
+		setStatus( 'Проверяю мод…' );
+		const m = await modManager.installBlob( blob, { enabled: true } );
+		refreshMods();
+		setStatus( `Мод «${m.title}» добавлен` );
+		return m;
+
+	} catch ( e ) {
+
+		console.error( e );
+		setStatus( '⚠ Мод не добавился: ' + ( e as Error ).message );
+		return null;
+
+	}
+
+}
+
+document.getElementById( 'mod-file' )?.addEventListener( 'change', async ( e ) => {
+
+	const f = ( e.target as HTMLInputElement ).files![ 0 ];
+	( e.target as HTMLInputElement ).value = '';
+	if ( ! f ) return;
+	await addMod( async () => f, `Читаю ${f.name}` );
+
+} );
+document.getElementById( 'mod-url-go' )?.addEventListener( 'click', async () => {
+
+	const url = ui.modUrl.value.trim();
+	if ( ! url ) return;
+	await addMod( () => downloadMod( url, ( f ) => setStatus( `Скачиваю мод: ${Math.round( f * 100 )}%` ) ), 'Скачиваю мод' );
+
+} );
+
 // ---------- Меню на странице ----------
 document.querySelectorAll<HTMLElement>( '#modes .seg' ).forEach( ( b ) => b.addEventListener( 'click', () => {
 
@@ -1038,6 +1213,8 @@ ui.enterVR.addEventListener( 'click', async () => {
 			ui.menu.hidden = false;
 			hadHead = false;
 			if ( menu.open ) menu.hide();
+			if ( actionWheel.open ) actionWheel.cancel();
+			maskSticks = false;
 
 		} );
 
@@ -1064,6 +1241,8 @@ desktop.onLockChange = ( locked ) => {
 	ui.hud.hidden = ! locked;
 	ui.cross.hidden = ! locked;
 	if ( ! locked && menu.open ) menu.hide();
+	if ( ! locked && actionWheel.open ) actionWheel.cancel();
+	if ( ! locked ) maskSticks = false;
 	if ( locked && sim ) banner.show( sim.mode.label, MODE_HINTS.pc[ sim.modeName ] + ' · Tab — меню', 3 );
 
 };
@@ -1072,6 +1251,7 @@ desktop.onKey = ( code ) => {
 	const n = [ 'Digit1', 'Digit2', 'Digit3', 'Digit4' ].indexOf( code );
 	if ( n >= 0 ) sim?.setMode( MODE_ORDER[ n ] );
 	if ( code === 'KeyH' && seated?.car ) audio.horn();
+	if ( ! menu.open ) modManager.runKey( code );
 
 };
 
@@ -1397,7 +1577,8 @@ function updateHud( dt: number ) {
 
 	if ( renderer.xr.isPresenting ) {
 
-		info.hint = seated ? 'B — выйти' : '';
+		const hasModActions = modManager.actions().length > 0;
+		info.hint = [ seated ? 'B — выйти' : '', hasModActions ? 'Y — действия' : '' ].filter( Boolean ).join( ' · ' );
 		wrist.setInfo( info, sim!.modeName );
 
 	}
@@ -1405,7 +1586,11 @@ function updateHud( dt: number ) {
 
 		const hint = seated ? VEHICLE_HINTS.pc[ seated.kind ] : MODE_HINTS.pc[ sim!.modeName ];
 		const esc = ( t: unknown ) => String( t ).replace( /[&<>]/g, ( ch ) => ( { '&': '&amp;', '<': '&lt;', '>': '&gt;' } as Record<string, string> )[ ch ] );
-		const keys = [ ...parseHints( hint ), { key: 'Tab', text: 'меню' } ].map( ( h ) => `<div>${h.key ? `<kbd>${esc( h.key )}</kbd>` : ''}${esc( h.text )}</div>` ).join( '' );
+		const modHints = modManager.actions()
+			.filter( ( a ) => !! a.key )
+			.map( ( a ) => ( { key: formatKeyLabel( a.key! ), text: a.label } ) );
+		const keys = [ ...parseHints( hint ), { key: 'Tab', text: 'меню' }, ...modHints ]
+			.map( ( h ) => `<div>${h.key ? `<kbd>${esc( h.key )}</kbd>` : ''}${esc( h.text )}</div>` ).join( '' );
 		ui.hud.innerHTML = `<div class="top"><span class="mode">${esc( info.mode )}</span><span class="alt"><span class="icon">height</span>${info.alt} м</span></div>` +
 			`<div class="speed"><b>${info.speed}</b><span>км/ч</span></div>` +
 			( info.gas !== undefined ? `<div class="gas${info.gas < 0.25 ? ' low' : ''}"><i style="width:${Math.round( info.gas * 100 )}%"></i></div>` : '' ) +
@@ -1483,6 +1668,7 @@ function update( dt: number ) {
 
 	if ( menu.open ) {
 
+		if ( actionWheel.open ) actionWheel.cancel();
 		const id = menu.update( input );
 		if ( id ) menuAction( id );
 		// игра на паузе: мир стоит, руки и меню живут
@@ -1494,6 +1680,68 @@ function update( dt: number ) {
 		audio.engine( null );
 		audio.cape( false );
 		return;
+
+	}
+
+	if ( active ) {
+
+		const actions = modManager.actions();
+		if ( input.y && actions.length > 0 ) {
+
+			if ( ! actionWheel.open ) {
+
+				actionWheel.openFor( actions, camera.position, camera.quaternion );
+
+			}
+
+			const useLook = input.look.lengthSq() >= input.move.lengthSq();
+			const sx = useLook ? input.look.x : input.move.x;
+			const sy = useLook ? input.look.y : input.move.y;
+			const { changed, selected } = actionWheel.updateStick( sx, sy );
+			if ( changed && selected >= 0 ) {
+
+				audio.click( 540, 0.025, 0.12 );
+				if ( vr ) xrInput.haptic( 1, 0.25, 25 );
+
+			}
+
+			// Пока колесо открыто, стик выбирает сектор, не двигая и не поворачивая игрока
+			input.look.set( 0, 0 );
+			input.move.set( 0, 0 );
+			input.turn = 0;
+
+		} else if ( actionWheel.open ) {
+
+			const chosen = actionWheel.close();
+			maskSticks = true;
+			if ( chosen ) {
+
+				audio.click( 720, 0.035, 0.16 );
+				if ( vr ) xrInput.haptic( 1, 0.45, 40 );
+				modManager.runAction( chosen.fullId );
+
+			}
+
+		}
+
+	} else if ( actionWheel.open ) {
+
+		actionWheel.cancel();
+		maskSticks = false;
+
+	}
+
+	if ( maskSticks && ! actionWheel.open ) {
+
+		// после закрытия колеса стики молчат, пока их не вернут в центр
+		if ( input.look.length() < 0.25 && input.move.length() < 0.25 ) maskSticks = false;
+		else {
+
+			input.look.set( 0, 0 );
+			input.move.set( 0, 0 );
+			input.turn = 0;
+
+		}
 
 	}
 
@@ -1618,6 +1866,7 @@ function update( dt: number ) {
 	// мир вокруг камеры: трава подгружается, поваленные деревья падают и встают
 	camera.getWorldPosition( _v );
 	world?.update?.( _v, dt );
+	modManager.update( dt );
 
 	if ( seated ) {
 
@@ -1686,6 +1935,7 @@ onFonts( () => {
 	menu.draw( true );
 	wrist.lastKey = '';
 	wrist.draw();
+	if ( actionWheel.open ) actionWheel.draw( true );
 
 } );
 
@@ -1714,6 +1964,28 @@ async function startup() {
 
 	}
 
+	const safeMode = params.get( 'safemode' ) === '1';
+	const modUrl = params.get( 'mod' );
+	if ( modUrl ) {
+
+		const url = new URL( location.href );
+		url.searchParams.delete( 'mod' );
+		history.replaceState( null, '', url );
+
+	}
+
+	await modManager.startup( { safeMode } );
+	refreshMods();
+
 	await loadWorld();
+
+	if ( modUrl && ! safeMode ) {
+
+		ui.modUrl.value = modUrl;
+		ui.modAdd.open = true;
+		setStatus( 'Ссылка на мод подставлена — проверь источник и нажми «Скачать»' );
+		( ui.modAdd.closest( '.section' ) ?? ui.modAdd ).scrollIntoView( { behavior: 'smooth', block: 'center' } );
+
+	}
 
 }

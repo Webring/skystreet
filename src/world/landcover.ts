@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { HeightField } from '../physics/heightfield.ts';
 import type { BuildingSpec, XZ } from './buildings.ts';
 import type { WorldArea, WorldBarrier, WorldRoad } from './flymap/format.ts';
+import { attachCraterCutout, injectCraterCutout, type CraterUniforms } from './crater.ts';
 
 // Покрытие земли и заборы из OSM (scripts/build-osm-map.ts → data.areas, data.barriers):
 //  • газоны, площадки, парковки, подлесок — плоские участки точно по рельефу;
@@ -283,7 +284,7 @@ function subdivide( tris: XZ[][], maxEdge: number ) {
 // Материал участка: вблизи — рисунок травы/асфальта, издалека — снимок со спутника,
 // окрашенный в цвет участка (так из воздуха газон не выглядит плоской заливкой).
 // Прозрачность настраивается: участок смешивается с тем, что под ним (спутник на земле).
-export function areaMaterial( map: THREE.Texture, color: number ) {
+export function areaMaterial( map: THREE.Texture, color: number, craters?: CraterUniforms ) {
 
 	const m = new THREE.MeshLambertMaterial( {
 		map, color, vertexColors: true, depthWrite: false,
@@ -321,6 +322,7 @@ export function areaMaterial( map: THREE.Texture, color: number ) {
 
 	};
 
+	if ( craters ) attachCraterCutout( m, craters );
 	return m;
 
 }
@@ -342,7 +344,7 @@ export function setAreaSatellite( group: THREE.Object3D, tex: THREE.Texture | nu
 
 // ---------- Газоны, площадки, парковки ----------
 // Возвращает группу и словарь мешей по типам: { grass: Mesh, wood: Mesh, ... }
-function buildAreas( areas: WorldArea[], hf: HeightField, anisotropy: number ) {
+function buildAreas( areas: WorldArea[], hf: HeightField, anisotropy: number, craters?: CraterUniforms ) {
 
 	const acc: Record<string, { pos: number[]; uv: number[]; col: number[] }> = {};
 	for ( const t of Object.keys( AREA_TYPES ) ) acc[ t ] = { pos: [], uv: [], col: [] };
@@ -424,7 +426,7 @@ function buildAreas( areas: WorldArea[], hf: HeightField, anisotropy: number ) {
 		g.computeVertexNormals();
 		const tex = texCache[ st.tex ] || ( texCache[ st.tex ] = TEX[ st.tex ]() );
 		tex.anisotropy = anisotropy;
-		const mesh = new THREE.Mesh( g, areaMaterial( tex, st.color ) );
+		const mesh = new THREE.Mesh( g, areaMaterial( tex, st.color, craters ) );
 		mesh.renderOrder = st.order;
 		mesh.frustumCulled = false;
 		mesh.name = type;
@@ -448,9 +450,11 @@ export function styleArea( mesh: AreaMesh | undefined, color: THREE.ColorReprese
 }
 
 // «Подкрасить» материал земли (спутник): оттенок с сохранением яркости снимка, strength 0..1
-export function makeTintable<M extends THREE.Material>( mat: M ) {
+export function makeTintable<M extends THREE.Material>( mat: M, craters?: CraterUniforms ) {
 
 	const u = mat.userData.tint = { uTint: { value: new THREE.Color( 0x6a9a40 ) }, uTintK: { value: 0 } };
+	if ( craters ) mat.userData.craters = craters;
+	mat.customProgramCacheKey = () => craters ? 'tintable-crater' : 'tintable';
 	mat.onBeforeCompile = ( shader ) => {
 
 		Object.assign( shader.uniforms, u );
@@ -460,6 +464,7 @@ export function makeTintable<M extends THREE.Material>( mat: M ) {
 				float lt = max( 0.03, dot( uTint, vec3( 0.299, 0.587, 0.114 ) ) );
 				diffuseColor.rgb = mix( diffuseColor.rgb, uTint * ( l / lt ), uTintK );
 			}` );
+		if ( craters ) injectCraterCutout( shader, craters );
 
 	};
 
@@ -529,7 +534,7 @@ function meshFenceMaterial( alphaMap: THREE.Texture, color: number ) {
 
 }
 
-function buildBarriers( barriers: WorldBarrier[], hf: HeightField, anisotropy: number ) {
+function buildBarriers( barriers: WorldBarrier[], hf: HeightField, anisotropy: number, craters?: CraterUniforms ) {
 
 	const per = BARRIER_STYLE.map( () => ( { pos: [] as number[], uv: [] as number[], idx: [] as number[], posts: { pos: [] as number[], norm: [] as number[] } } ) );
 	for ( const b of barriers ) {
@@ -615,6 +620,7 @@ function buildBarriers( barriers: WorldBarrier[], hf: HeightField, anisotropy: n
 		tex.anisotropy = anisotropy;
 		const alpha = st.tex === 'fence' || st.tex === 'rail';
 		const m = alpha ? meshFenceMaterial( tex, st.color ) : new THREE.MeshLambertMaterial( { map: tex, color: st.color, side: THREE.DoubleSide } );
+		if ( craters ) attachCraterCutout( m, craters );
 		const mesh = new THREE.Mesh( g, m );
 		mesh.frustumCulled = false;
 		group.add( mesh );
@@ -623,7 +629,9 @@ function buildBarriers( barriers: WorldBarrier[], hf: HeightField, anisotropy: n
 			const pg = new THREE.BufferGeometry();
 			pg.setAttribute( 'position', new THREE.Float32BufferAttribute( B.posts.pos, 3 ) );
 			pg.setAttribute( 'normal', new THREE.Float32BufferAttribute( B.posts.norm, 3 ) );
-			const posts = new THREE.Mesh( pg, new THREE.MeshLambertMaterial( { color: new THREE.Color( st.color ).multiplyScalar( 0.8 ) } ) );
+			const pm = new THREE.MeshLambertMaterial( { color: new THREE.Color( st.color ).multiplyScalar( 0.8 ) } );
+			if ( craters ) attachCraterCutout( pm, craters );
+			const posts = new THREE.Mesh( pg, pm );
 			posts.frustumCulled = false;
 			group.add( posts );
 
@@ -653,6 +661,7 @@ export class GrassField {
 	time: { value: number };
 	budget: number;
 	last: THREE.Vector3;
+	exclusions: { x: number; z: number; r: number }[];
 
 	constructor( { fields, blocked, heightAt, chunk = 24, radius = 62 }: {
 		fields: GrassPoly[];
@@ -668,6 +677,7 @@ export class GrassField {
 		this.blocked = blocked;
 		this.chunk = chunk;
 		this.radius = radius;
+		this.exclusions = [];
 		this.grid = new PolyGrid( chunk );
 		for ( const f of fields ) {
 
@@ -736,6 +746,35 @@ export class GrassField {
 
 	}
 
+	excludeCircle( x: number, z: number, r: number ) {
+
+		this.exclusions.push( { x, z, r } );
+		const c = this.chunk;
+		for ( const [ k, mesh ] of [ ...this.chunks ] ) {
+
+			const [ ci, cj ] = k.split( ',' ).map( Number );
+			const x0 = ci * c, z0 = cj * c;
+			const dx = Math.max( x0 - x, 0, x - ( x0 + c ) );
+			const dz = Math.max( z0 - z, 0, z - ( z0 + c ) );
+			if ( Math.hypot( dx, dz ) <= r ) {
+
+				if ( mesh ) {
+
+					this.group.remove( mesh );
+					mesh.dispose();
+
+				}
+
+				const rebuilt = this.buildChunk( ci, cj );
+				this.chunks.set( k, rebuilt );
+				if ( rebuilt ) this.group.add( rebuilt );
+
+			}
+
+		}
+
+	}
+
 	buildChunk( ci: number, cj: number ) {
 
 		const c = this.chunk;
@@ -754,6 +793,7 @@ export class GrassField {
 		for ( let gx = 0; gx < c; gx += step ) for ( let gz = 0; gz < c; gz += step ) {
 
 			const x = x0 + gx + r() * step, z = z0 + gz + r() * step;
+			if ( this.exclusions.some( ( e ) => Math.hypot( x - e.x, z - e.z ) < e.r ) ) continue;
 			const f = fields.find( ( q ) => pointInRing( x, z, q.ring ) && ! ( q.holes || [] ).some( ( h ) => pointInRing( x, z, h ) ) );
 			if ( ! f || r() > f.density ) continue;
 			if ( this.blocked( x, z ) ) continue;
@@ -858,11 +898,11 @@ export class GrassField {
 // Слои покрытия для карты OSM
 export function buildLandcover(
 	data: { areas?: WorldArea[]; barriers?: WorldBarrier[] }, hf: HeightField,
-	{ anisotropy = 8, buildings = [], roads = [] }: { anisotropy?: number; buildings?: BuildingSpec[]; roads?: WorldRoad[] } = {},
+	{ anisotropy = 8, buildings = [], roads = [], craters }: { anisotropy?: number; buildings?: BuildingSpec[]; roads?: WorldRoad[]; craters?: CraterUniforms } = {},
 ) {
 
-	const areas = buildAreas( data.areas || [], hf, anisotropy );
-	const fences = buildBarriers( data.barriers || [], hf, anisotropy );
+	const areas = buildAreas( data.areas || [], hf, anisotropy, craters );
+	const fences = buildBarriers( data.barriers || [], hf, anisotropy, craters );
 
 	// Где трава не растёт: дома, дороги, парковки, площадки
 	const block = new PolyGrid<{ ring: XZ[] }>( 32 );

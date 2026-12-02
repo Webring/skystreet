@@ -3,4 +3,5 @@ dist/
 data/raw/
 tools/shots/
 *.log
+*.flymod
 maps/

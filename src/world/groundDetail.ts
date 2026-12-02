@@ -93,6 +93,8 @@ export class GroundDetail {
 
 			const m = new THREE.MeshLambertMaterial( { color: 0xffffff } );
 			m.userData.tint = baseMat.userData.tint;
+			m.userData.craters = baseMat.userData.craters;
+			m.customProgramCacheKey = baseMat.customProgramCacheKey;
 			m.onBeforeCompile = baseMat.onBeforeCompile;
 			this.materials.push( m );
 

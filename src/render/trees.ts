@@ -89,6 +89,8 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3();
 // Падающее дерево: угол и скорость наклона, куда падает, высота (для маятника), отскочило ли от земли
 interface Falling { angle: number; rate: number; dir: THREE.Vector3; L: number; bounced: boolean }
 
+export interface RemovedTree { x: number; y: number; z: number; scale: number; sx: number; sz: number; yaw: number }
+
 export class TreeSet {
 
 	group: THREE.Group;
@@ -100,6 +102,7 @@ export class TreeSet {
 	sx: Float32Array;
 	sz: Float32Array;
 	yaw: Float32Array;
+	removed: Uint8Array;
 	mesh: THREE.InstancedMesh[];
 	slot: Int32Array;
 	falling: Map<number, Falling>;
@@ -124,6 +127,7 @@ export class TreeSet {
 		this.sx = new Float32Array( n );
 		this.sz = new Float32Array( n );
 		this.yaw = new Float32Array( n );
+		this.removed = new Uint8Array( n );
 		this.mesh = new Array( n );
 		this.slot = new Int32Array( n );
 		this.falling = new Map(); // индекс → { angle, rate, dir, landed }
@@ -201,7 +205,33 @@ export class TreeSet {
 
 	standing( i: number ) {
 
-		return ! this.falling.has( i ) && ! this.down.has( i );
+		return ! this.removed[ i ] && ! this.falling.has( i ) && ! this.down.has( i );
+
+	}
+
+	// Безвозвратно убрать деревья в радиусе r (при вырезании участка); возвращает их параметры для подъёма
+	removeInRadius( cx: number, cz: number, r: number ): RemovedTree[] {
+
+		const out: RemovedTree[] = [];
+		if ( ! this.count ) return out;
+		this.near( cx, cz, r + 1, ( i ) => {
+
+			if ( this.removed[ i ] ) return;
+			if ( Math.hypot( this.x[ i ] - cx, this.z[ i ] - cz ) > r ) return;
+			this.removed[ i ] = 1;
+			this.falling.delete( i );
+			this.down.delete( i );
+			_p.set( this.x[ i ], this.y[ i ], this.z[ i ] );
+			_q.identity();
+			_s.set( 0, 0, 0 );
+			_m.compose( _p, _q, _s );
+			const mesh = this.mesh[ i ];
+			mesh.setMatrixAt( this.slot[ i ], _m );
+			mesh.instanceMatrix.needsUpdate = true;
+			out.push( { x: this.x[ i ], y: this.y[ i ], z: this.z[ i ], scale: this.sc[ i ], sx: this.sx[ i ], sz: this.sz[ i ], yaw: this.yaw[ i ] } );
+
+		} );
+		return out;
 
 	}
 
@@ -329,6 +359,7 @@ export class TreeSet {
 
 			for ( const [ i, d ] of this.down ) {
 
+				if ( this.removed[ i ] ) continue;
 				if ( this.time - d.t < 6 ) continue;
 				if ( Math.hypot( viewer.x - this.x[ i ], viewer.z - this.z[ i ] ) < this.restoreDist ) continue;
 				this.down.delete( i );
@@ -346,6 +377,7 @@ export class TreeSet {
 
 		for ( const i of [ ...this.falling.keys(), ...this.down.keys() ] ) {
 
+			if ( this.removed[ i ] ) continue;
 			this.writeMatrix( i, null, 0 );
 			this.mesh[ i ].computeBoundingSphere();
 

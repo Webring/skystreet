@@ -7,6 +7,7 @@ import { createTrees } from '../render/trees.ts';
 import { imagerySources, loadGroundImagery } from './imagery.ts';
 import { GroundDetail, terrainGeometry } from './groundDetail.ts';
 import { buildRoads } from './roads.ts';
+import { createCraterUniforms, createWorldEditors } from './crater.ts';
 import { buildLandcover, setAreaSatellite, styleArea, makeTintable, setTint } from './landcover.ts';
 import type { Flymap } from './flymap/package.ts';
 import type { WorldBuilding, WorldData, WorldRoad } from './flymap/format.ts';
@@ -189,10 +190,13 @@ export async function createPackageWorld(
 	const geo = buildBuildingGeometry( blds );
 
 	const group = new THREE.Group();
-	group.add( buildingMeshes( geo, anisotropy ) );
+	const buildingGroup = buildingMeshes( geo, anisotropy );
+	group.add( buildingGroup );
+
+	const craters = createCraterUniforms();
 
 	// Рельеф: если в пакете есть спутник подробнее подложки — кусками с подробной текстурой у камеры
-	const groundMat = makeTintable( new THREE.MeshLambertMaterial( { color: 0x7d8471 } ) );
+	const groundMat = makeTintable( new THREE.MeshLambertMaterial( { color: 0x7d8471 } ), craters );
 	const sources = imagerySources( pkg );
 	const frame = pkg.frame;
 	// подробный источник: первый, чей самый подробный уровень не влезает в одну текстуру на всю карту
@@ -214,11 +218,11 @@ export async function createPackageWorld(
 	group.add( terrainSkirt( hf ) );
 
 	onProgress?.( 'Прокладываю дороги…' );
-	const roads = buildRoads( data, hf, { anisotropy } );
+	const roads = buildRoads( data, hf, { anisotropy, craters } );
 	group.add( roads.group );
 
 	onProgress?.( 'Газоны, заборы, трава…' );
-	const cover = buildLandcover( data, hf, { anisotropy, buildings: blds, roads: data.roads || [] } );
+	const cover = buildLandcover( data, hf, { anisotropy, buildings: blds, roads: data.roads || [], craters } );
 	group.add( cover.lawns, cover.fences, cover.grass.group );
 
 	onProgress?.( 'Сажаю деревья…' );
@@ -228,7 +232,7 @@ export async function createPackageWorld(
 	const layers: Record<string, THREE.Object3D> = { roads: roads.group, lawns: cover.lawns, grass: cover.grass.group, fences: cover.fences, trees: trees.group };
 
 	const collision = new CollisionWorld();
-	collision.addStaticGeometry( geo.collision );
+	const buildingCollision = geo.collision.attributes.position.count ? collision.addStaticGeometry( geo.collision ) : null;
 	collision.ground = hf;
 	collision.bounds = { minX: hf.minX + 10, maxX: hf.minX + hf.size - 10, minZ: hf.minZ + 10, maxZ: hf.minZ + hf.size - 10, maxY: 1500 };
 
@@ -257,7 +261,7 @@ export async function createPackageWorld(
 	} ).catch( ( e ) => console.warn( 'Спутниковая подложка не загрузилась', e ) ) : Promise.resolve( null );
 
 	const imageryNote = sources.map( ( s ) => s.attribution ).filter( Boolean )[ 0 ];
-	return {
+	const world: GameWorld = {
 		id: data.id,
 		name: data.name,
 		group,
@@ -295,6 +299,7 @@ export async function createPackageWorld(
 		manifest: pkg.manifest,
 		runways: runwayHints( data.roads || [] ),
 		collision,
+		bounds: { minX: collision.bounds.minX, maxX: collision.bounds.maxX, minZ: collision.bounds.minZ, maxZ: collision.bounds.maxZ },
 		spawn,
 		spawnYaw: data.spawn.yaw || 0,
 		fog: { color: 0xc8dcef, near: 400, far: 2600 },
@@ -304,6 +309,19 @@ export async function createPackageWorld(
 		roadCount: roads.count,
 		treeCount: data.trees.length / 3,
 		spawnName: sb?.name,
+		...createWorldEditors( {
+			group,
+			collision,
+			buildings: blds,
+			buildingGroup,
+			buildingCollision,
+			trees,
+			grass: cover.grass,
+			craters,
+			anisotropy,
+			onBuildingCountChange: ( n ) => ( world.buildingCount = n ),
+		} ),
 	};
+	return world;
 
 }

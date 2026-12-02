@@ -54,6 +54,27 @@
 			</section>
 
 			<section class="section">
+				<div class="section-head"><span class="icon">hub</span><div><h2>Моды</h2><p>Сценарии и эффекты в формате .flymod</p></div></div>
+				<div class="map-list" id="mods">
+					<!-- установленные моды .flymod добавляет main.js -->
+				</div>
+				<details class="expander" id="mod-add">
+					<summary><span class="icon">add</span>Добавить мод</summary>
+					<div class="body">
+						<div class="add-row">
+							<label class="btn tonal m file-btn"><span class="icon">upload_file</span>Файл .flymod<input type="file" id="mod-file" accept=".flymod,.zip,application/zip" /></label>
+							<div class="search">
+								<span class="icon">link</span>
+								<input id="mod-url" type="url" placeholder="Ссылка на .flymod" autocomplete="off" />
+								<button id="mod-url-go" class="btn filled">Скачать</button>
+							</div>
+						</div>
+						<p class="mod-warn"><span class="icon">warning</span>Моды выполняют JavaScript внутри игры — устанавливай только проверенные файлы. Аварийный запуск без модов: <code>?safemode=1</code></p>
+					</div>
+				</details>
+			</section>
+
+			<section class="section">
 				<div class="section-head"><span class="icon">rocket_launch</span><div><h2>Герой</h2><p>В VR меняется на экране левого запястья</p></div></div>
 				<div class="connected" id="modes">
 					<button class="seg" data-mode="odm"><span class="icon">swords</span>Разведчик<small>Свобода за стеной</small></button>

@@ -5,6 +5,7 @@ import { buildBuildingGeometry, type BuildingSpec, type XZ } from './buildings.t
 import { buildingMeshes, ROOF_COLORS, HOUSE_ROOF_COLORS } from '../render/materials.ts';
 import { makeTestGroundTexture } from '../render/textures.ts';
 import { createTrees } from '../render/trees.ts';
+import { createCraterUniforms, createWorldEditors } from './crater.ts';
 import { GrassField, makeTintable, setTint, type GrassPoly } from './landcover.ts';
 import type { GameWorld, Runway } from './world.ts';
 
@@ -86,7 +87,10 @@ export function createTestCity( { anisotropy = 8 } = {} ): GameWorld {
 
 	const geo = buildBuildingGeometry( buildings );
 	const group = new THREE.Group();
-	group.add( buildingMeshes( geo, anisotropy ) );
+	const buildingGroup = buildingMeshes( geo, anisotropy );
+	group.add( buildingGroup );
+
+	const craters = createCraterUniforms();
 
 	// Земля
 	const groundTex = makeTestGroundTexture( period - street, street, anisotropy );
@@ -95,7 +99,7 @@ export function createTestCity( { anisotropy = 8 } = {} ): GameWorld {
 	groundTex.offset.set( 0.5 * ( extent / period ) % 1, 0.5 * ( extent / period ) % 1 );
 	const ground = new THREE.Mesh(
 		new THREE.PlaneGeometry( extent, extent ).rotateX( - Math.PI / 2 ),
-		makeTintable( new THREE.MeshLambertMaterial( { map: groundTex } ) ),
+		makeTintable( new THREE.MeshLambertMaterial( { map: groundTex } ), craters ),
 	);
 	ground.name = 'ground';
 	group.add( ground );
@@ -115,15 +119,16 @@ export function createTestCity( { anisotropy = 8 } = {} ): GameWorld {
 	}
 
 	const collision = new CollisionWorld();
-	collision.addStaticGeometry( geo.collision );
+	const buildingCollision = collision.addStaticGeometry( geo.collision );
 	collision.ground = HeightField.flat( 0 );
 	const lim = half * period + 300;
 	collision.bounds = { minX: - lim, maxX: lim, minZ: - lim, maxZ: lim, maxY: 1500 };
 
-	return {
+	const world: GameWorld = {
 		name: 'Тестовый город',
 		group,
 		collision,
+		bounds: { minX: - lim, maxX: lim, minZ: - lim, maxZ: lim },
 		spawn: new THREE.Vector3( 0, 0, 0 ),
 		spawnYaw: 0,
 		fog: { color: 0xc8dcef, near: 250, far: 1800 },
@@ -150,6 +155,19 @@ export function createTestCity( { anisotropy = 8 } = {} ): GameWorld {
 		grass,
 		trees: treeSet,
 		runways,
+		...createWorldEditors( {
+			group,
+			collision,
+			buildings,
+			buildingGroup,
+			buildingCollision,
+			trees: treeSet,
+			grass,
+			craters,
+			anisotropy,
+			onBuildingCountChange: ( n ) => ( world.buildingCount = n ),
+		} ),
 	};
+	return world;
 
 }
