@@ -493,6 +493,182 @@ export class LinearLever implements GrabControl {
 
 }
 
+const GATE = [ [ 1, 2 ], [ 3, 4 ], [ 5, - 1 ] ];
+const SEQUENCE = [ - 1, 0, 1, 2, 3, 4, 5 ];
+const towards = ( a: number, b: number, step: number ) => a + THREE.MathUtils.clamp( b - a, - step, step );
+
+export class ShifterControl implements GrabControl {
+
+	kind: 'shifter';
+	pivot: THREE.Vector3;
+	length: number;
+	maxAngle: number;
+	node: THREE.Group;
+	knob: THREE.Mesh;
+	cap: THREE.Mesh<THREE.CircleGeometry, THREE.MeshLambertMaterial>;
+	x: number;
+	y: number;
+	target: { x: number; y: number };
+	gear: number;
+	held: number;
+	offset: THREE.Vector3;
+
+	constructor( { pivot, length = 0.2, maxAngle = 0.3 }: { pivot: THREE.Vector3; length?: number; maxAngle?: number } ) {
+
+		this.kind = 'shifter';
+		this.pivot = pivot.clone();
+		this.length = length;
+		this.maxAngle = maxAngle;
+		this.node = new THREE.Group();
+		this.node.position.copy( pivot );
+		const rod = new THREE.Mesh( new THREE.CylinderGeometry( 0.009, 0.012, length, 8 ).translate( 0, length / 2, 0 ), mat( 0x9aa0a8 ) );
+		this.knob = new THREE.Mesh( new THREE.SphereGeometry( 0.03, 16, 12, 0, Math.PI * 2, Math.PI * 0.25, Math.PI * 0.75 ), mat( 0x1d1d20 ) );
+		this.knob.position.y = length + 0.01;
+		this.cap = new THREE.Mesh( new THREE.CircleGeometry( 0.03 * Math.sin( Math.PI * 0.25 ), 20 ).rotateX( - Math.PI / 2 ), new THREE.MeshLambertMaterial( { color: 0xffffff } ) );
+		this.cap.position.y = 0.03 * Math.cos( Math.PI * 0.25 );
+		this.knob.add( this.cap );
+		const boot = new THREE.Mesh( new THREE.SphereGeometry( 0.05, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2 ), mat( 0x1a1a1c ) );
+		boot.scale.y = 0.7;
+		this.node.add( rod, this.knob, boot );
+		this.x = 0;
+		this.y = 0;
+		this.target = { x: 0, y: 0 };
+		this.gear = 0;
+		this.held = - 1;
+		this.offset = new THREE.Vector3();
+
+	}
+
+	handle( out: THREE.Vector3 ) {
+
+		return out.set( 0, this.length + 0.01, 0 ).applyEuler( this.node.rotation ).add( this.pivot );
+
+	}
+
+	distance( local: THREE.Vector3 ) {
+
+		return local.distanceTo( this.handle( _v ) );
+
+	}
+
+	grab( side: number, local: THREE.Vector3 ) {
+
+		this.held = side;
+		this.offset.copy( local ).sub( this.handle( _v ) );
+
+	}
+
+	drag( side: number, local: THREE.Vector3 ) {
+
+		_v.copy( local ).sub( this.offset ).sub( this.pivot );
+		this.slide( Math.atan2( _v.x, Math.max( 0.05, _v.y ) ) / this.maxAngle, Math.atan2( - _v.z, Math.max( 0.05, _v.y ) ) / this.maxAngle );
+		this.target.x = this.x;
+		this.target.y = this.y;
+		this.gear = this.gearAt();
+		this.node.rotation.set( - this.y * this.maxAngle, 0, - this.x * this.maxAngle );
+
+	}
+
+	slide( tx: number, ty: number ) {
+
+		const cy = THREE.MathUtils.clamp( ty, - 1, 1 );
+		const rx = THREE.MathUtils.clamp( tx, - 1, 1 );
+		const c = Math.round( rx );
+		if ( Math.abs( this.y ) > 0.02 && ( Math.abs( cy ) > 0.25 || Math.abs( rx - this.x ) < 0.3 ) ) this.y = cy;
+		else if ( Math.abs( rx - c ) < 0.3 && Math.abs( cy ) > 0.25 ) {
+
+			this.x = c;
+			this.y = cy;
+
+		} else {
+
+			this.x = rx;
+			this.y = 0;
+
+		}
+
+	}
+
+	gearAt() {
+
+		const col = Math.round( this.x );
+		if ( Math.abs( this.x - col ) > 0.01 || Math.abs( this.y ) < ( this.gear ? 0.45 : 0.65 ) ) return 0;
+		return GATE[ col + 1 ][ this.y > 0 ? 0 : 1 ];
+
+	}
+
+	goal() {
+
+		if ( ! this.target.y ) return 0;
+		return GATE[ Math.round( this.target.x ) + 1 ][ this.target.y > 0 ? 0 : 1 ];
+
+	}
+
+	shiftTo( gear: number ) {
+
+		this.target.x = 0;
+		this.target.y = 0;
+		GATE.forEach( ( col, c ) => col.forEach( ( g, r ) => {
+
+			if ( g !== gear ) return;
+			this.target.x = c - 1;
+			this.target.y = r ? - 1 : 1;
+
+		} ) );
+
+	}
+
+	shiftBy( dir: number ) {
+
+		const i = THREE.MathUtils.clamp( SEQUENCE.indexOf( this.goal() ) + dir, 0, SEQUENCE.length - 1 );
+		this.shiftTo( SEQUENCE[ i ] );
+
+	}
+
+	release() {
+
+		this.held = - 1;
+		if ( this.gear ) {
+
+			this.target.x = Math.round( this.x );
+			this.target.y = Math.sign( this.y );
+
+		} else {
+
+			this.target.x = 0;
+			this.target.y = 0;
+
+		}
+
+	}
+
+	update( dt: number ) {
+
+		if ( this.held < 0 ) {
+
+			const step = 7 * dt;
+			if ( Math.abs( this.x - this.target.x ) > 1e-3 ) {
+
+				if ( Math.abs( this.y ) > 1e-3 ) this.y = towards( this.y, 0, step );
+				else this.x = towards( this.x, this.target.x, step );
+
+			} else {
+
+				this.x = this.target.x;
+				this.y = towards( this.y, this.target.y, step );
+
+			}
+
+			this.gear = this.gearAt();
+
+		}
+
+		this.node.rotation.set( - this.y * this.maxAngle, 0, - this.x * this.maxAngle );
+
+	}
+
+}
+
 // Кнопка, которую нажимаешь пальцем (выпустить крылья и т. п.)
 export class PokeButton {
 

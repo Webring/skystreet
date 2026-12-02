@@ -381,6 +381,18 @@ export class CarPhysics extends Body {
 
 }
 
+export class ManualCarPhysics extends CarPhysics {
+
+	constructor( cfg: Config = CFG ) {
+
+		super( cfg );
+		this.manual = true;
+		this.gear = 0;
+
+	}
+
+}
+
 // ---------- Вертолёт ----------
 export class HeliPhysics extends Body {
 

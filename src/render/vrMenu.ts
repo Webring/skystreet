@@ -53,7 +53,7 @@ const _s = new THREE.Vector3();
 
 // Иконки Material Symbols у кнопок меню
 const ICON_OF: Record<string, string> = {
-	'spawn:car': 'directions_car', 'spawn:flycar': 'flight_takeoff', 'spawn:heli': 'toys_fan', 'spawn:plane': 'flight_takeoff',
+	'spawn:car': 'directions_car', 'spawn:manual': 'directions_car', 'spawn:flycar': 'flight_takeoff', 'spawn:heli': 'toys_fan', 'spawn:plane': 'flight_takeoff',
 	'spawn:plane-air': 'flight', 'spawn:ufo': 'public', 'exit-vehicle': 'logout', recenter: 'airline_seat_recline_normal',
 	respawn: 'restart_alt', comfort: 'visibility', 'clear-vehicles': 'delete_sweep', 'page:settings': 'settings', 'page:maps': 'map',
 	'exit-vr': 'logout', 'exit-pc': 'logout', close: 'play_arrow', 'page:main': 'arrow_back', 'page:areas': 'palette', 'area-reset': 'restart_alt',
@@ -293,6 +293,7 @@ export class VRMenu {
 
 			row( 232, [
 				{ id: 'spawn:car', label: 'Машина' },
+				{ id: 'spawn:manual', label: 'Механика' },
 				{ id: 'spawn:flycar', label: 'Аэромобиль' },
 				{ id: 'spawn:heli', label: 'Вертолёт' },
 			], 62 );

@@ -101,7 +101,7 @@ export function parseHints( str = '' ) {
 
 	return str.split( ' · ' ).map( ( s ) => s.trim() ).filter( Boolean ).map( ( s ): Hint => {
 
-		const i = s.indexOf( ' — ' );
+		const i = s.search( / [—-] / );
 		return i > 0 && i < 40 ? { key: s.slice( 0, i ), text: s.slice( i + 3 ) } : { key: null, text: s };
 
 	} );

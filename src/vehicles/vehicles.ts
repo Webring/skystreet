@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { CFG, type Config } from '../config.ts';
-import { CarPhysics, HeliPhysics, UfoPhysics, AeroPhysics, FlyCarPhysics, type VehicleControls } from './physics.ts';
-import { StickControl, LinearLever, WheelControl, PokeButton, GRAB, type GrabControl } from './controls.ts';
+import { CarPhysics, ManualCarPhysics, HeliPhysics, UfoPhysics, AeroPhysics, FlyCarPhysics, type VehicleControls } from './physics.ts';
+import { StickControl, LinearLever, WheelControl, ShifterControl, PokeButton, GRAB, type GrabControl } from './controls.ts';
 import { lam, GLASS, DARK, TRIM, SEAT, TYRE, box, strut, seat, makeScreen, makeLabel, type Screen } from './parts.ts';
 import { buildPlane } from './planeModel.ts';
 import { makePanel, FlightState } from './instruments.ts';
 import type { CollisionWorld } from '../physics/collision.ts';
 import type { Input } from '../physics/input.ts';
 
-export type VehicleKind = 'car' | 'flycar' | 'heli' | 'plane' | 'ufo';
+export type VehicleKind = 'car' | 'manual' | 'flycar' | 'heli' | 'plane' | 'ufo';
 export type VehiclePhysics = CarPhysics | FlyCarPhysics | HeliPhysics | AeroPhysics | UfoPhysics;
 // Колесо машины: узел (поворачивается у передних) и обод (крутится)
 interface CarWheel { node: THREE.Group; spin: THREE.Group; front: boolean }
@@ -33,6 +33,37 @@ function randomPaint() {
 	lastPaint = i;
 	const color = new THREE.Color( CAR_COLORS[ i ] ).offsetHSL( ( Math.random() - 0.5 ) * 0.03, ( Math.random() - 0.5 ) * 0.1, ( Math.random() - 0.5 ) * 0.08 );
 	return lam( color.getHex() );
+
+}
+
+function shiftPattern() {
+
+	const canvas = document.createElement( 'canvas' );
+	canvas.width = canvas.height = 128;
+	const c = canvas.getContext( '2d' )!;
+	c.fillStyle = '#1d1d20';
+	c.fillRect( 0, 0, 128, 128 );
+	c.strokeStyle = c.fillStyle = '#e8e8e8';
+	c.lineWidth = 5;
+	c.beginPath();
+	for ( const x of [ 34, 64, 94 ] ) {
+
+		c.moveTo( x, 40 );
+		c.lineTo( x, 88 );
+
+	}
+
+	c.moveTo( 34, 64 );
+	c.lineTo( 94, 64 );
+	c.stroke();
+	c.font = 'bold 26px sans-serif';
+	c.textAlign = 'center';
+	c.textBaseline = 'middle';
+	[ '1', '3', '5' ].forEach( ( t, i ) => c.fillText( t, 34 + i * 30, 24 ) );
+	[ '2', '4', 'R' ].forEach( ( t, i ) => c.fillText( t, 34 + i * 30, 105 ) );
+	const tex = new THREE.CanvasTexture( canvas );
+	tex.colorSpace = THREE.SRGBColorSpace;
+	return tex;
 
 }
 
@@ -145,6 +176,34 @@ function carBody( g: THREE.Group, paint: THREE.Material, { travel = 0 } = {} ) {
 	box( g, 0.34, 0.15, 0.04, DARK, - 0.38, 0.303, - 0.661, 0.01 ).rotation.x = - 0.33;
 	box( g, 0.36, 0.02, 0.08, TRIM, - 0.38, 0.402, - 0.64, 0.008 ).rotation.x = - 0.33;
 	return { wheels, wheel, screen, cluster, dash };
+
+}
+
+function buildManualCar() {
+
+	const g = new THREE.Group();
+	const paint = randomPaint();
+	const parts = carBody( g, paint );
+	const stripe = lam( paint.color.getHSL( { h: 0, s: 0, l: 0 } ).l > 0.55 ? 0x1b1c1f : 0xf2f2f0 );
+	for ( const x of [ - 0.17, 0.17 ] ) {
+
+		box( g, 0.14, 0.012, 1.16, stripe, x, 0.212, - 1.5 );
+		box( g, 0.14, 0.012, 1.5, stripe, x, 0.906, 0.5 );
+		box( g, 0.14, 0.012, 0.56, stripe, x, 0.306, 1.8 );
+
+	}
+
+	box( g, 0.16, 0.24, 0.5, TRIM, 0, - 0.11, - 0.28, 0.03 );
+	const shifter = new ShifterControl( { pivot: new THREE.Vector3( 0, 0.01, - 0.36 ) } );
+	shifter.cap.material.map = shiftPattern();
+	g.add( shifter.node );
+	return {
+		group: g, ...parts, shifter, controls: [ parts.wheel, shifter ],
+		seatEye: new THREE.Vector3( - 0.38, 0.6, 0.2 ),
+		exitPoint: new THREE.Vector3( - 1.7, 0, 0.1 ),
+		entry: new THREE.Vector3( - 0.38, 0, 0 ),
+		labelY: 1.6,
+	};
 
 }
 
@@ -359,6 +418,7 @@ function buildUfo() {
 
 const KINDS: Record<VehicleKind, { label: string; Phys: new ( cfg: Config ) => VehiclePhysics; build: () => object }> = {
 	car: { label: 'Машина', Phys: CarPhysics, build: buildCar },
+	manual: { label: 'Механика', Phys: ManualCarPhysics, build: buildManualCar },
 	flycar: { label: 'Аэромобиль', Phys: FlyCarPhysics, build: buildFlyCar },
 	heli: { label: 'Вертолёт', Phys: HeliPhysics, build: buildHeli },
 	plane: { label: 'Самолёт', Phys: AeroPhysics, build: buildPlane },
@@ -369,6 +429,7 @@ export const VEHICLE_KINDS = Object.keys( KINDS ) as VehicleKind[];
 export const VEHICLE_HINTS: Record<'vr' | 'pc', Record<VehicleKind, string>> = {
 	vr: {
 		car: 'Хват на руле — рулить (или левый стик) · Правый курок — газ · Левый — тормоз/назад · X — ручник · B — выйти',
+		manual: 'Хват за рычаг КПП: 1 3 5 от себя, 2 4 R на себя, сцепление само · или правый стик вверх/вниз · Правый курок - газ · Левый - тормоз · X - ручник · B - выйти',
 		flycar: 'Как машина · A или оранжевая кнопка — крылья · РУД между креслами держит газ сам (правый стик — тоже) · В воздухе руль — крен, на себя — нос вверх',
 		heli: 'Правая рука — ручка (наклон) · левая — рычаг шага у бедра (вверх — подъём) · без рычага: левый стик — вверх/вниз и педали',
 		plane: 'Штурвал (хват за рог): на себя — нос вверх, поворот — крен · РУД — чёрная тяга на пульте, от себя — газ · закрылки — белый рычажок или X · левый стик: вперёд — газ, вбок — педали · курки — тормоз',
@@ -376,6 +437,7 @@ export const VEHICLE_HINTS: Record<'vr' | 'pc', Record<VehicleKind, string>> = {
 	},
 	pc: {
 		car: 'W — газ · S — тормоз/назад · A/D — руль · Пробел — ручник · H — гудок · R — выйти',
+		manual: 'W - газ · S - тормоз · A/D - руль · E/Q - передача выше/ниже · Пробел - ручник · H - гудок · R - выйти',
 		flycar: 'Как машина · F — крылья · Shift/C — РУД (держит газ сам) · в воздухе: W/S — нос, A/D — крен · R — выйти',
 		heli: 'Пробел/C — вверх/вниз · W/S/A/D — наклон · Q/E — педали · R — выйти',
 		plane: 'Shift/C — РУД · S/W — штурвал на себя/от себя · A/D — крен · Q/E — педали · F — закрылки · Пробел — тормоз · R — выйти',
@@ -405,6 +467,9 @@ export class Vehicle {
 	onButton?: ( b: PokeButton ) => void;
 	onWings?: ( on: boolean ) => void;
 	onFlaps?: ( v: number ) => void;
+	onShift?: ( gear: number ) => void;
+	flick: number;
+	lastGear: number;
 	dashKey: string;
 
 	// Части модели — из build*() через Object.assign. Общие есть у всех, остальные — только у своего вида.
@@ -420,6 +485,7 @@ export class Vehicle {
 	wheel!: WheelControl;
 	cluster!: ReturnType<typeof makePanel>;
 	dash!: Screen;
+	shifter!: ShifterControl;
 	flyWings!: { pivot: THREE.Group; side: number }[]; // аэромобиль
 	flame!: THREE.Mesh;
 	nozzle!: THREE.Group;
@@ -459,13 +525,15 @@ export class Vehicle {
 		this.time = 0;
 		this.wingsWanted = false;
 		this.flight = new FlightState(); // для стрелочных приборов
+		this.flick = 0;
+		this.lastGear = 0;
 		this.dashKey = '';
 
 	}
 
 	get car() {
 
-		if ( this.kind === 'car' ) return this.phys as CarPhysics;
+		if ( this.kind === 'car' || this.kind === 'manual' ) return this.phys as CarPhysics;
 		if ( this.kind === 'flycar' ) return ( this.phys as FlyCarPhysics ).car;
 		return null;
 
@@ -625,6 +693,20 @@ export class Vehicle {
 
 			} else ctl.throttle = keys ? key( 'KeyW' ) : R.trigger;
 
+			if ( this.kind === 'manual' ) {
+
+				const stick = input.look.y;
+				const flick = keys ? key( 'KeyE' ) - key( 'KeyQ' ) : Math.abs( stick ) > 0.7 ? Math.sign( stick ) : Math.abs( stick ) < 0.3 ? 0 : this.flick;
+				if ( flick && flick !== this.flick && this.shifter.held < 0 ) this.shifter.shiftBy( flick );
+				this.flick = flick;
+				this.shifter.update( dt );
+				const gear = this.shifter.gear;
+				if ( gear !== this.lastGear && gear ) this.onShift?.( gear );
+				this.lastGear = gear;
+				ctl.gear = gear;
+
+			}
+
 			ctl.handbrake = keys ? ( ! flying && !! key( 'Space' ) ) : input.x;
 			ctl.roll = keys && flying ? axis( 'KeyA', 'KeyD' ) : this.wheel.value;
 			ctl.pitch = keys && flying ? axis( 'KeyS', 'KeyW' ) : - this.wheel.push;
@@ -733,6 +815,13 @@ export class Vehicle {
 
 			this.ctl = { handbrake: true, brake: 0.3, wings: this.wingsWanted, throttle: 0 };
 			this.wheel.update( dt, 0 );
+			if ( this.kind === 'manual' ) {
+
+				this.shifter.update( dt );
+				this.ctl.gear = this.lastGear = this.shifter.gear;
+
+			}
+
 			if ( this.kind === 'flycar' ) {
 
 				this.throttle.value = 0;
@@ -998,7 +1087,15 @@ export class Vehicle {
 		c.fillText( 'км/ч', 26 + kw, 92 );
 		const lines: string[] = [];
 		const vario = `${p.vel.y >= 0 ? '+' : ''}${p.vel.y.toFixed( 1 )} м/с`;
-		if ( this.kind === 'car' ) {
+		if ( this.kind === 'manual' ) {
+
+			const car = p as CarPhysics;
+			lines.push( `Передача ${this.gearLabel()} · ${Math.round( car.rpm / 100 ) * 100} об/мин` );
+			if ( car.overRev ) lines.push( 'ПЕРЕКРУТ!' );
+			else if ( this.ctl.handbrake ) lines.push( 'РУЧНИК' );
+			else if ( ! car.gear ) lines.push( 'Включи передачу' );
+
+		} else if ( this.kind === 'car' ) {
 
 			lines.push( `Газ ${Math.round( ( this.ctl.throttle || 0 ) * 100 )}%` );
 			if ( this.ctl.handbrake ) lines.push( 'РУЧНИК' );

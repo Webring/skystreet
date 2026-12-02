@@ -19,7 +19,7 @@ The interface is in Russian for now.
 
 ## Vehicles
 
-A car, a flying car, a helicopter, a plane and a UFO. Call one from the menu and drive it with your hands: grab the wheel, the yoke or the levers.
+A car, a stick-shift car, a flying car, a helicopter, a plane and a UFO. Call one from the menu and drive it with your hands: grab the wheel, the yoke or the levers.
 
 <p>
 <img src="docs/img/scout.jpg" alt="Scout hangs on two cables between towers" width="49%"> <img src="docs/img/flycar.jpg" alt="Flying car over a street" width="49%">

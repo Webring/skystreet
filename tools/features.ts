@@ -110,6 +110,25 @@ await ev(() => window.__game.desktop.keys.delete('KeyS'));
 await key('KeyR');
 R.carExit = await state();
 
+await ev(() => window.__game.sim.respawn());
+await wait(300);
+await key('Tab');
+await clickMenu('spawn:manual');
+await ev(() => { const g = window.__game, v = g.seated; if (g.world.name === 'Тестовый город') v.place(new g.camera.position.constructor(0, 0.8, 200), 0); });
+R.manualSeated = await state();
+await wait(300);
+await ev(() => window.__game.desktop.keys.add('KeyW'));
+await wait(1000);
+R.manualNeutral = await ev(() => { const p = window.__game.seated.phys; return { gear: p.gear, speed: +p.speed.toFixed(1), rpm: Math.round(p.rpm) }; });
+await key('KeyE');
+await wait(1500);
+await key('KeyE');
+await wait(2000);
+R.manualDrive = await ev(() => { const v = window.__game.seated; return { gear: v.phys.gear, lever: v.shifter.gear, kmh: Math.round(v.phys.speed * 3.6), rpm: Math.round(v.phys.rpm) }; });
+await shot('manual-drive');
+await ev(() => window.__game.desktop.keys.delete('KeyW'));
+await key('KeyR');
+
 // 4. Вертолёт: шаг вверх, полёт вперёд
 await key('Tab');
 await clickMenu('spawn:heli');

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CollisionWorld } from '../src/physics/collision.ts';
 import { HeightField } from '../src/physics/heightfield.ts';
-import { CarPhysics, HeliPhysics, UfoPhysics, type VehicleControls } from '../src/vehicles/physics.ts';
-import { WheelControl } from '../src/vehicles/controls.ts';
+import { CarPhysics, ManualCarPhysics, HeliPhysics, UfoPhysics, type VehicleControls } from '../src/vehicles/physics.ts';
+import { WheelControl, ShifterControl } from '../src/vehicles/controls.ts';
 
 const DT = 1 / 72;
 
@@ -270,6 +270,94 @@ test( 'Руль: провернул дальше упора - руль стои�
 	wheel.update( DT );
 	assert.ok( wheel.value < 0.95, `повёл назад - руль сразу пошёл от упора, ${wheel.value.toFixed( 2 )}` );
 	assert.ok( ! wheel.atStop( 0 ) );
+
+} );
+
+test( 'Кулиса механики: передачи по схеме 1 3 5 / 2 4 R, без перескоков через паз', () => {
+
+	const sh = new ShifterControl( { pivot: new THREE.Vector3(), length: 0.2, maxAngle: 0.3 } );
+	const hand = ( x: number, y: number ) => new THREE.Vector3( Math.tan( x * 0.3 ) * 0.21, 0.21, - Math.tan( y * 0.3 ) * 0.21 );
+	const path = ( from: number[], to: number[] ) => {
+
+		for ( let i = 1; i <= 20; i ++ ) sh.drag( 0, hand( from[ 0 ] + ( to[ 0 ] - from[ 0 ] ) * i / 20, from[ 1 ] + ( to[ 1 ] - from[ 1 ] ) * i / 20 ) );
+
+	};
+
+	sh.grab( 0, hand( 0, 0 ) );
+	path( [ 0, 0 ], [ - 1, 0 ] );
+	assert.equal( sh.gear, 0, 'по нейтрали - нейтраль' );
+	path( [ - 1, 0 ], [ - 1, 1 ] );
+	assert.equal( sh.gear, 1 );
+	path( [ - 1, 1 ], [ 0, 1 ] );
+	assert.equal( sh.gear, 1, 'вбок из паза не выйти' );
+	path( [ 0, 1 ], [ - 1, 1 ] );
+	path( [ - 1, 1 ], [ - 1, - 1 ] );
+	assert.equal( sh.gear, 2, 'прямо назад - вторая' );
+	path( [ - 1, - 1 ], [ - 1, 0 ] );
+	path( [ - 1, 0 ], [ 0, 0 ] );
+	path( [ 0, 0 ], [ 0, 1 ] );
+	assert.equal( sh.gear, 3 );
+	path( [ 0, 1 ], [ 0, 0 ] );
+	path( [ 0, 0 ], [ 1, 0 ] );
+	path( [ 1, 0 ], [ 1, - 1 ] );
+	assert.equal( sh.gear, - 1, 'справа внизу - задняя' );
+	sh.release();
+	for ( let i = 0; i < 72; i ++ ) sh.update( DT );
+	assert.equal( sh.gear, - 1, 'отпустил - передача осталась' );
+
+	sh.shiftTo( 0 );
+	for ( let i = 0; i < 72; i ++ ) sh.update( DT );
+	assert.equal( sh.gear, 0 );
+	assert.ok( Math.abs( sh.x ) < 1e-6 && Math.abs( sh.y ) < 1e-6, 'нейтраль - рычаг по центру' );
+	const seen: number[] = [];
+	for ( let k = 0; k < 6; k ++ ) {
+
+		sh.shiftBy( 1 );
+		for ( let i = 0; i < 72; i ++ ) sh.update( DT );
+		seen.push( sh.gear );
+
+	}
+
+	assert.deepEqual( seen, [ 1, 2, 3, 4, 5, 5 ], 'стиком вверх - по порядку до пятой' );
+	sh.shiftBy( - 1 );
+	sh.shiftBy( - 1 );
+	for ( let i = 0; i < 144; i ++ ) sh.update( DT );
+	assert.equal( sh.gear, 3, 'два щелчка вниз подряд - на две передачи' );
+
+} );
+
+test( 'Механика: в нейтрали не едет, на передачах разгоняется, перекрут тормозит, задняя - назад', () => {
+
+	const world = bigWorld();
+	const car = new ManualCarPhysics();
+	car.place( new THREE.Vector3( 0, 0.8, 0 ), 0 );
+	run( world, car, {}, 1 );
+	assert.equal( car.gear, 0 );
+	run( world, car, { throttle: 1 }, 2 );
+	assert.ok( car.speed < 0.2, `нейтраль - стоим, v=${car.speed.toFixed( 2 )}` );
+	assert.ok( car.rpm > car.c.redline, `нейтраль, газ в пол - мотор на отсечке, ${car.rpm.toFixed( 0 )} об/мин` );
+
+	let gear = 1;
+	for ( let i = 0; i < 72 * 12; i ++ ) {
+
+		if ( car.gear === gear && car.fwdSpeed > 3 && car.rpm > 6200 && gear < 4 ) gear ++;
+		car.step( world, { throttle: 1, gear }, DT );
+
+	}
+
+	const kmh = car.fwdSpeed * 3.6;
+	assert.ok( kmh > 90 && kmh < 140, `разгон по передачам: ${kmh.toFixed( 0 )} км/ч на ${gear}-й` );
+	assert.ok( ! car.overRev );
+
+	const v0 = car.fwdSpeed;
+	run( world, car, { gear: 1 }, 0.5 );
+	assert.ok( car.overRev, `первая на ${( v0 * 3.6 ).toFixed( 0 )} км/ч - перекрут` );
+	assert.ok( v0 - car.fwdSpeed > 3, `мотор тормозит: ${( v0 * 3.6 ).toFixed( 0 )} → ${( car.fwdSpeed * 3.6 ).toFixed( 0 )} км/ч` );
+
+	run( world, car, { brake: 1, gear: 0 }, 6 );
+	assert.ok( Math.abs( car.fwdSpeed ) < 0.3, `тормоз остановил и назад не тянет, vf=${car.fwdSpeed.toFixed( 2 )}` );
+	run( world, car, { throttle: 0.6, gear: - 1 }, 3 );
+	assert.ok( car.fwdSpeed < - 3, `задняя - едем назад, vf=${car.fwdSpeed.toFixed( 1 )}` );
 
 } );
 

@@ -766,6 +766,12 @@ function enterVehicle( v: Vehicle ) {
 		rumble.kick( 1, 0.4 );
 
 	};
+	v.onShift = () => {
+
+		audio.click( 140, 0.06, 0.3 );
+		rumble.kick( v.shifter.held >= 0 ? v.shifter.held : 1, 0.45 );
+
+	};
 	seatVy = v.phys.vel.y;
 	v.onWings = ( on ) => {
 
@@ -1285,7 +1291,7 @@ function updateHands( dt: number ) {
 }
 
 // Деревья валятся: телом или транспортом на скорости, клинками Разведчика — взмахом
-const TREE_HIT: Record<VehicleKind, number> = { car: 1.3, flycar: 1.3, heli: 3.5, plane: 5, ufo: 3.4 };
+const TREE_HIT: Record<VehicleKind, number> = { car: 1.3, manual: 1.3, flycar: 1.3, heli: 3.5, plane: 5, ufo: 3.4 };
 const _bladeA = new THREE.Vector3(), _bladeB = new THREE.Vector3(), _bladeV = new THREE.Vector3();
 function updateTrees() {
 
@@ -1509,7 +1515,7 @@ function update( dt: number ) {
 			}
 			if ( active ) seated.readControls( input, dt, vr ? null : desktop.keys );
 			else seated.idleControls( dt );
-			if ( vr && input.aDown && seated.kind === 'car' ) audio.horn();
+			if ( vr && input.aDown && ( seated.kind === 'car' || seated.kind === 'manual' ) ) audio.horn();
 			if ( vr && input.xDown && seated.kind === 'flycar' ) audio.horn();
 			seated.step( world!.collision, dt );
 			seated.altM = seated.altitude( world!.collision );
@@ -1621,7 +1627,7 @@ function update( dt: number ) {
 		const car = seated.car;
 		const rpm = k === 'heli' ? ( p as HeliPhysics ).rotor : k === 'plane' ? ( p as AeroPhysics ).rpm / 2750 : plane ? 0.3 + 0.7 * ( p as FlyCarPhysics ).air.throttle : car ? Math.min( 1.25, car.rpm / car.c.redline ) : Math.min( 1, p.speed / 60 );
 		const load = k === 'heli' ? ( seated.ctl.collective || 0 ) : k === 'ufo' ? ( seated.ctl.boost ? 1 : 0.3 ) : ( seated.ctl.throttle || 0 );
-		audio.engine( active ? ( k === 'flycar' ? ( plane ? 'plane' : 'car' ) : k ) : null, rpm, load );
+		audio.engine( active ? ( k === 'flycar' ? ( plane ? 'plane' : 'car' ) : k === 'manual' ? 'car' : k ) : null, rpm, load );
 		audio.update( active ? p.speed * 0.5 : 0, false );
 
 	} else {

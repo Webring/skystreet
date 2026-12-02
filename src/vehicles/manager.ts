@@ -9,7 +9,7 @@ const _down = new THREE.Vector3( 0, - 1, 0 );
 const _v = new THREE.Vector3();
 const _o = new THREE.Vector3();
 
-const SPAWN_DIST = { car: 4.5, flycar: 4.5, heli: 8.5, plane: 30, ufo: 8.5 };
+const SPAWN_DIST = { car: 4.5, manual: 4.5, flycar: 4.5, heli: 8.5, plane: 30, ufo: 8.5 };
 
 // Транспорт в мире: появление перед игроком, кто рядом, шаг физики пустых машин.
 export class VehicleManager {
@@ -84,7 +84,7 @@ export class VehicleManager {
 		const tries: [ number, number ][] = [];
 		for ( const da of [ 0, 0.5, - 0.5, 1.1, - 1.1, 1.8, - 1.8, Math.PI ] ) for ( const k of [ 1, 0.6, 1.6 ] ) tries.push( [ yaw + da, base * k ] );
 		// машину сначала ищем на том же уровне (на той же крыше), потом где угодно ниже
-		const passes = kind === 'car' || kind === 'flycar' ? [ 1.5, Infinity ] : [ Infinity ];
+		const passes = kind === 'car' || kind === 'manual' || kind === 'flycar' ? [ 1.5, Infinity ] : [ Infinity ];
 		for ( const maxDrop of passes ) for ( const [ a, dist ] of tries ) {
 
 			const x = feet.x - Math.sin( a ) * dist, z = feet.z - Math.cos( a ) * dist;
@@ -124,7 +124,7 @@ export class VehicleManager {
 		const drop = feet.y - spot.top;
 		const pos = new THREE.Vector3( spot.x, 0, spot.z );
 		let airborne = false;
-		if ( kind === 'car' || kind === 'flycar' ) {
+		if ( kind === 'car' || kind === 'manual' || kind === 'flycar' ) {
 
 			pos.y = spot.top + this.cfg.car.rideHeight + 0.15;
 
@@ -209,7 +209,7 @@ export class VehicleManager {
 
 			if ( v.occupied ) continue;
 			const d = v.worldPoint( v.entry, _v ).distanceTo( pos );
-			const reach = v.kind === 'car' ? bestD : bestD + 1.2; // у вертолёта и тарелки дверь дальше от центра
+			const reach = v.kind === 'car' || v.kind === 'manual' ? bestD : bestD + 1.2; // у вертолёта и тарелки дверь дальше от центра
 			if ( d < reach ) {
 
 				bestD = Math.min( d, bestD );
