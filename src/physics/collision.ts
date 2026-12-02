@@ -131,7 +131,7 @@ export class CollisionWorld {
 		const ground = this.ground!;
 		const h0 = origin.y - ground.at( origin.x, origin.z );
 		if ( h0 < 0 ) return null;
-		if ( ground.isFlat ) {
+		if ( ground.isFlat && ground.craters.length === 0 ) {
 
 			if ( dir.y >= - 1e-6 ) return null;
 			const t = h0 / - dir.y;
@@ -141,11 +141,26 @@ export class CollisionWorld {
 
 		}
 
-		const step = Math.max( 1, ground.step * 0.5 );
+		// На плоском рельефе с кратером step был 2e6 — ограничиваем базовый шаг, а около кратеров идём мельче
+		const hasCraters = ground.craters.length > 0;
+		const baseStep = ground.step > 1000 ? 16 : Math.max( 1, ground.step * 0.5 );
 		let tPrev = 0;
-		for ( let t = step; t <= maxDist + step; t += step ) {
+		while ( tPrev < maxDist ) {
 
-			const tt = Math.min( t, maxDist );
+			let step = baseStep;
+			if ( hasCraters ) {
+
+				_p.copy( origin ).addScaledVector( dir, tPrev );
+				for ( const c of ground.craters ) {
+
+					const d = Math.hypot( _p.x - c.x, _p.z - c.z ) - c.radius;
+					if ( d < baseStep + 4 ) step = Math.min( step, Math.max( 1.5, d > 0 ? d * 0.5 : 1.5 ) );
+
+				}
+
+			}
+
+			const tt = Math.min( tPrev + step, maxDist );
 			_p.copy( origin ).addScaledVector( dir, tt );
 			if ( _p.y < ground.at( _p.x, _p.z ) ) {
 
@@ -165,7 +180,6 @@ export class CollisionWorld {
 			}
 
 			tPrev = tt;
-			if ( tt >= maxDist ) break;
 
 		}
 

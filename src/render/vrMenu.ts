@@ -7,6 +7,7 @@ import type { Input } from '../physics/input.ts';
 interface MenuItem {
 	id?: string;
 	label?: string;
+	icon?: string;
 	x: number;
 	y: number;
 	w: number;
@@ -34,6 +35,9 @@ export interface MenuState {
 	worldTitle?: string;
 	loading?: boolean;
 	maps?: { id: string; title: string }[];
+	modActions?: { id: string; label: string; icon?: string; key?: string }[];
+	mods?: { id: string; title: string; enabled: boolean }[];
+	safeMode?: boolean;
 	layers?: Record<string, boolean>;
 	vol?: Record<string, number>;
 	seat?: { fwd: number; up: number };
@@ -55,12 +59,12 @@ const _s = new THREE.Vector3();
 const ICON_OF: Record<string, string> = {
 	'spawn:car': 'directions_car', 'spawn:manual': 'directions_car', 'spawn:flycar': 'flight_takeoff', 'spawn:heli': 'toys_fan', 'spawn:plane': 'flight_takeoff',
 	'spawn:plane-air': 'flight', 'spawn:ufo': 'public', 'exit-vehicle': 'logout', recenter: 'airline_seat_recline_normal',
-	respawn: 'restart_alt', comfort: 'visibility', 'clear-vehicles': 'delete_sweep', 'page:settings': 'settings', 'page:maps': 'map',
+	respawn: 'restart_alt', comfort: 'visibility', 'clear-vehicles': 'delete_sweep', 'page:settings': 'settings', 'page:maps': 'map', 'page:mods': 'hub',
 	'exit-vr': 'logout', 'exit-pc': 'logout', close: 'play_arrow', 'page:main': 'arrow_back', 'page:areas': 'palette', 'area-reset': 'restart_alt',
 	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest',
 	'mode:odm': 'swords', 'mode:spider': 'hub', 'mode:flight': 'rocket_launch', 'mode:bat': 'paragliding', 'map:test': 'location_city',
 };
-const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта' };
+const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды' };
 
 // Шрифт под ширину: длинная подпись становится мельче, а не сплющивается
 function fit( c: CanvasRenderingContext2D, text: string, maxW: number, px: number, weight: number ) {
@@ -258,6 +262,24 @@ export class VRMenu {
 
 		}
 
+		if ( this.page === 'mods' ) {
+
+			const acts = ( s.modActions || [] ).slice( 0, 6 );
+			for ( let i = 0; i < acts.length; i += 2 ) row( 124 + ( i / 2 ) * 72, acts.slice( i, i + 2 ).map( ( a ): RowItem => ( {
+				id: 'modact:' + a.id, label: a.label, icon: a.icon || 'play_arrow',
+			} ) ).concat( i + 1 >= acts.length && acts.length % 2 ? [ { spacer: true } ] : [] ), 62 );
+			const modsStartY = acts.length ? 124 + Math.ceil( acts.length / 2 ) * 72 + 44 : 124;
+			const maxRows = Math.max( 0, Math.floor( ( 636 - modsStartY ) / 72 ) );
+			const mods = ( s.mods || [] ).slice( 0, maxRows * 2 );
+			for ( let i = 0; i < mods.length; i += 2 ) row( modsStartY + ( i / 2 ) * 72, mods.slice( i, i + 2 ).map( ( m ): RowItem => ( {
+				id: 'modtoggle:' + m.id, label: m.title, active: m.enabled, disabled: s.safeMode, icon: m.enabled ? 'check_circle' : 'hub',
+			} ) ).concat( i + 1 >= mods.length && mods.length % 2 ? [ { spacer: true } ] : [] ), 62 );
+			row( 650, [ { id: 'page:main', label: 'Назад' }, { id: 'close', label: 'Продолжить', primary: true } ], 72 );
+			this.buttons = B.filter( ( b ) => ! b.spacer );
+			return;
+
+		}
+
 		if ( this.page === 'areas' ) {
 
 			const types = s.areaTypes || [];
@@ -313,6 +335,7 @@ export class VRMenu {
 		], 62 );
 		row( 512, [
 			{ id: 'page:maps', label: `Карта: ${s.worldTitle || s.world}`, disabled: s.loading },
+			{ id: 'page:mods', label: 'Моды' },
 			{ id: s.vr ? 'exit-vr' : 'exit-pc', label: s.vr ? 'Выйти из VR' : 'В главное меню' },
 		], 62 );
 		row( 626, [ { id: 'close', label: 'Продолжить', primary: true } ], 78 );
@@ -360,6 +383,21 @@ export class VRMenu {
 		} else if ( this.page === 'maps' ) {
 
 			label( s.loading ? 'Карта загружается' : 'Новые карты добавляются на странице игры', 96 );
+
+		} else if ( this.page === 'mods' ) {
+
+			const acts = ( s.modActions || [] ).slice( 0, 6 );
+			if ( acts.length ) {
+
+				label( 'Действия модов', 96 );
+				const modsStartY = 124 + Math.ceil( acts.length / 2 ) * 72 + 44;
+				if ( ( s.mods || [] ).length ) label( 'Установленные моды', modsStartY - 26 );
+
+			} else {
+
+				label( ( s.mods || [] ).length ? 'Установленные моды (добавляются на странице игры)' : 'Моды не установлены', 96 );
+
+			}
 
 		} else if ( this.page === 'areas' ) {
 
@@ -473,7 +511,7 @@ export class VRMenu {
 		}
 
 		const big = b.primary || b.h >= 72;
-		const ico = b.label === 'Назад' ? 'arrow_back' : ICON_OF[ b.id! ] || ( b.id?.startsWith( 'map:' ) ? 'public' : null );
+		const ico = b.icon || ( b.label === 'Назад' ? 'arrow_back' : ICON_OF[ b.id! ] || ( b.id?.startsWith( 'map:' ) ? 'public' : null ) );
 		const fs = step ? 40 : big ? 30 : b.id?.startsWith( 'mode:' ) ? this.heroFs : 26;
 		const room = b.w - ( ico ? 90 : 40 );
 		fit( c, b.label!, room, fs, step ? 600 : 700 );

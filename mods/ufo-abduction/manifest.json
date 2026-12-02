@@ -1,0 +1,10 @@
+{
+	"format": "flymod",
+	"version": 1,
+	"id": "ufo-abduction",
+	"title": "Похищение участка НЛО",
+	"description": "По кнопке прилетает НЛО, вырезает и уносит кусок города с домами",
+	"author": "Skystreet",
+	"modVersion": "1.0.0",
+	"entry": "mod.js"
+}

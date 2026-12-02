@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { HeightField } from '../physics/heightfield.ts';
 import type { XZ } from './buildings.ts';
 import type { WorldRoad } from './flymap/format.ts';
+import { attachCraterCutout, type CraterUniforms } from './crater.ts';
 
 // Дороги из OSM (scripts/build-osm-map.ts → data.roads): ленты точно по треугольникам рельефа,
 // разметка, «зебры» на переходах и трамвайные рельсы. Только картинка: ездим по рельефу.
@@ -293,7 +294,7 @@ function roadSegmentIndex( roads: WorldRoad[] ) {
 
 }
 
-export function buildRoads( data: { roads?: WorldRoad[]; junctions?: number[]; crossings?: number[] }, hf: HeightField, { anisotropy = 8 } = {} ) {
+export function buildRoads( data: { roads?: WorldRoad[]; junctions?: number[]; crossings?: number[] }, hf: HeightField, { anisotropy = 8, craters }: { anisotropy?: number; craters?: CraterUniforms } = {} ) {
 
 	const group = new THREE.Group();
 	group.name = 'roads';
@@ -374,6 +375,7 @@ export function buildRoads( data: { roads?: WorldRoad[]; junctions?: number[]; c
 		mat.polygonOffset = true;
 		mat.polygonOffsetFactor = - 2;
 		mat.polygonOffsetUnits = units;
+		if ( craters ) attachCraterCutout( mat, craters );
 		return ( geo: THREE.BufferGeometry ) => {
 
 			const m = new THREE.Mesh( geo, mat );

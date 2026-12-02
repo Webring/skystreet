@@ -1,6 +1,8 @@
 import type * as THREE from 'three';
 import type { CollisionWorld } from '../physics/collision.ts';
-import type { TreeSet } from '../render/trees.ts';
+import type { CraterOptions } from '../physics/heightfield.ts';
+import type { RemovedTree, TreeSet } from '../render/trees.ts';
+import type { BuildingSpec } from './buildings.ts';
 import type { GrassField } from './landcover.ts';
 import type { GroundDetail } from './groundDetail.ts';
 import type { Manifest } from './flymap/format.ts';
@@ -9,12 +11,31 @@ import type { PackageData } from './osmWorld.ts';
 // Где самолёту разбегаться: точка на прямой улице и направление вдоль неё
 export interface Runway { x: number; z: number; dx: number; dz: number }
 
+export interface RemovedBuildings {
+	count: number;
+	mesh: THREE.Group;
+	specs: BuildingSpec[];
+}
+
+export interface RemovedTrees {
+	count: number;
+	items: RemovedTree[];
+}
+
+export interface CarvedCrater {
+	mesh: THREE.Mesh;
+	groundY: number;
+	radius: number;
+	depth: number;
+}
+
 // Загруженный мир: тестовый город или карта .flymap
 export interface GameWorld {
 	id?: string;
 	name: string;
 	group: THREE.Group;
 	collision: CollisionWorld;
+	bounds?: { minX: number; maxX: number; minZ: number; maxZ: number } | null;
 	spawn: THREE.Vector3;
 	spawnYaw: number;
 	spawnName?: string;
@@ -32,6 +53,9 @@ export interface GameWorld {
 	// cam — позиция камеры
 	update( cam: THREE.Vector3 | null, dt: number ): void;
 	dispose?(): void;
+	removeBuildingsInRadius( x: number, z: number, radius: number ): RemovedBuildings;
+	removeTreesInRadius( x: number, z: number, radius: number ): RemovedTrees;
+	carveCrater( opts: CraterOptions ): CarvedCrater;
 	grass: GrassField;
 	trees: TreeSet;
 	runways: Runway[];

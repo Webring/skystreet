@@ -268,9 +268,24 @@ html, body {
 }
 @keyframes spin { to { rotate: 360deg; } }
 
-/* ---------- Карты: карточки ---------- */
+/* ---------- Карты и моды: карточки ---------- */
 .map-list { display: flex; flex-direction: column; gap: 4px; }
-#map-add { margin-top: 16px; } /* отделяем «Добавить карту» от списка карт */
+#map-add, #mod-add { margin-top: 16px; } /* отделяем «Добавить» от списка */
+.map-card.mod-off { opacity: 0.72; }
+.mod-warn {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 0;
+	padding: 10px 14px;
+	border-radius: var(--md-shape-md);
+	background: var(--md-sys-color-surface-container-high);
+	color: var(--md-sys-color-on-surface-variant);
+	font-size: 13px;
+	line-height: 18px;
+}
+.mod-warn .icon { color: var(--md-sys-color-primary); font-size: 20px; }
+.mod-warn code { white-space: nowrap; flex-shrink: 0; padding: 1px 6px; border-radius: var(--md-shape-xs); background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface); }
 .map-card {
 	position: relative;
 	display: flex;

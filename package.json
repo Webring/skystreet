@@ -16,6 +16,7 @@
     "trace:glide": "bun tools/trace-glide.ts",
     "features": "bun tools/features.ts https://localhost:4173 test",
     "flymap": "bun scripts/flymap.ts",
+    "flymod": "bun scripts/flymod.ts",
     "map": "bun scripts/build-osm-map.ts"
   },
   "dependencies": {
