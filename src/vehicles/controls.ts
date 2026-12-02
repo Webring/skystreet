@@ -193,7 +193,7 @@ export class LeverControl implements GrabControl {
 
 // Руль машины: хватаешься за обод одной или двумя руками и крутишь.
 // Рука на руле: угол руки и руля при хвате, смещение к себе; want/pz — куда тянет сейчас
-interface WheelHand { a0: number; w0: number; z0: number; want?: number; pz?: number }
+interface WheelHand { a0: number; z0: number; want: number; pz: number; stop: boolean }
 
 export class WheelControl implements GrabControl {
 
@@ -259,7 +259,7 @@ export class WheelControl implements GrabControl {
 		} else {
 
 			this.spin.add( new THREE.Mesh( new THREE.TorusGeometry( radius, 0.017, 8, 28 ), m ) );
-			for ( const a of [ 0, Math.PI * 0.85, Math.PI * 1.15 ] ) {
+			for ( const a of [ Math.PI, Math.PI / 2, - Math.PI / 2 ] ) {
 
 				const spoke = new THREE.Mesh( new THREE.BoxGeometry( 0.02, radius, 0.012 ).translate( 0, - radius / 2, 0 ), m );
 				spoke.rotation.z = a + Math.PI;
@@ -325,7 +325,8 @@ export class WheelControl implements GrabControl {
 	grab( side: number, local: THREE.Vector3 ) {
 
 		this.toWheel( local, _w );
-		this.hands[ side ] = { a0: Math.atan2( _w.y, _w.x ), w0: this.angle, z0: _w.z - this.push * this.travel * 1.5 };
+		const pz = this.push * this.travel * 1.5;
+		this.hands[ side ] = { a0: Math.atan2( _w.y, _w.x ), z0: _w.z - pz, want: this.angle, pz, stop: false };
 
 	}
 
@@ -334,10 +335,21 @@ export class WheelControl implements GrabControl {
 		const h = this.hands[ side ];
 		if ( ! h ) return;
 		this.toWheel( local, _w );
-		let d = Math.atan2( _w.y, _w.x ) - h.a0;
-		d = Math.atan2( Math.sin( d ), Math.cos( d ) );
-		h.want = h.w0 + d;
 		h.pz = _w.z - h.z0; // рука к себе (+z к водителю) или от себя
+		h.stop = false;
+		if ( Math.hypot( _w.x, _w.y ) < this.radius * 0.25 ) return;
+		const a = Math.atan2( _w.y, _w.x );
+		const d = Math.atan2( Math.sin( a - h.a0 ), Math.cos( a - h.a0 ) );
+		h.a0 = a;
+		const next = h.want + d;
+		h.want = THREE.MathUtils.clamp( next, - this.maxAngle, this.maxAngle );
+		h.stop = next !== h.want;
+
+	}
+
+	atStop( side: number ) {
+
+		return !! this.hands[ side ]?.stop;
 
 	}
 
@@ -345,25 +357,19 @@ export class WheelControl implements GrabControl {
 
 		this.hands[ side ] = null;
 		// оставшаяся рука перехватывает руль от текущего угла
-		for ( const h of this.hands ) if ( h ) {
-
-			h.a0 += ( h.want ?? h.w0 ) - h.w0; // текущий угол руки
-			h.w0 = this.angle;
-			h.want = this.angle;
-
-		}
+		for ( const h of this.hands ) if ( h ) h.want = this.angle;
 
 	}
 
 	update( dt: number, fallback = 0, pushFallback = 0 ) {
 
-		const held = this.hands.filter( ( h ) => h && h.want !== undefined ) as Required<WheelHand>[];
+		const held = this.hands.filter( ( h ): h is WheelHand => !! h );
 		if ( held.length ) {
 
 			this.angle = held.reduce( ( s, h ) => s + h.want, 0 ) / held.length;
 			this.angle = THREE.MathUtils.clamp( this.angle, - this.maxAngle, this.maxAngle );
 			// без хода колонки (обычная машина) руль только крутится
-			this.push = this.travel > 0 ? THREE.MathUtils.clamp( held.reduce( ( s, h ) => s + ( h.pz || 0 ), 0 ) / held.length / ( this.travel * 1.5 ), - 1, 1 ) : 0;
+			this.push = this.travel > 0 ? THREE.MathUtils.clamp( held.reduce( ( s, h ) => s + h.pz, 0 ) / held.length / ( this.travel * 1.5 ), - 1, 1 ) : 0;
 
 		} else if ( ! this.hands[ 0 ] && ! this.hands[ 1 ] ) {
 

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { CollisionWorld } from '../src/physics/collision.ts';
 import { HeightField } from '../src/physics/heightfield.ts';
 import { CarPhysics, HeliPhysics, UfoPhysics, type VehicleControls } from '../src/vehicles/physics.ts';
+import { WheelControl } from '../src/vehicles/controls.ts';
 
 const DT = 1 / 72;
 
@@ -243,5 +244,31 @@ test( 'Летающая машина: едет, выпускает крылья 
 	assert.ok( maxY > 30, `взлетели на ${maxY.toFixed( 0 )} м` );
 	run( world, fc, { wings: false }, 0.5 );
 	assert.equal( fc.mode, 'drive', 'сложили крылья — снова машина' );
+
+} );
+
+test( 'Руль: провернул дальше упора - руль стоит на упоре, а не перескакивает в другую сторону', () => {
+
+	const wheel = new WheelControl( { center: new THREE.Vector3(), tilt: 0, radius: 0.18, maxAngle: 2.4 } );
+	const at = ( a: number ) => new THREE.Vector3( Math.cos( a ) * 0.18, Math.sin( a ) * 0.18, 0 );
+	wheel.grab( 0, at( 0 ) );
+	let prev = wheel.value;
+	let stopped = false;
+	for ( let a = 0; a > - 4.5; a -= 0.1 ) {
+
+		wheel.drag( 0, at( a ) );
+		wheel.update( DT );
+		assert.ok( wheel.value >= prev - 1e-9, `руль не крутится назад: ${prev.toFixed( 2 )} → ${wheel.value.toFixed( 2 )} на ${a.toFixed( 1 )} рад` );
+		prev = wheel.value;
+		stopped ||= wheel.atStop( 0 );
+
+	}
+
+	assert.equal( wheel.value, 1, 'до упора вправо' );
+	assert.ok( stopped, 'рука давит в упор - atStop' );
+	wheel.drag( 0, at( - 4.2 ) );
+	wheel.update( DT );
+	assert.ok( wheel.value < 0.95, `повёл назад - руль сразу пошёл от упора, ${wheel.value.toFixed( 2 )}` );
+	assert.ok( ! wheel.atStop( 0 ) );
 
 } );
