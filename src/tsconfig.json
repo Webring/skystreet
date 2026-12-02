@@ -1,0 +1,6 @@
+{
+	// Игра работает в браузере: здесь нет Bun и Node, только DOM
+	"extends": "../tsconfig.json",
+	"compilerOptions": { "types": [] },
+	"include": [ "." ]
+}
