@@ -10,7 +10,7 @@ const DEG = Math.PI / 180;
 // Прибор: группа и обновление по состоянию полёта
 export interface Gauge { node: THREE.Group; update( s: FlightState ): void }
 // Прибор на панели: вид, место (м) и радиус
-export interface PanelItem { type: string; x: number; y: number; r?: number; maxKt?: number; arcs?: boolean; stepKt?: number }
+export interface PanelItem { type: string; x: number; y: number; r?: number; maxKt?: number; arcs?: boolean; stepKt?: number; max?: number }
 type Maker = ( r: number, opts: PanelItem ) => Gauge;
 
 function canvasTex( size: number, draw: ( x: CanvasRenderingContext2D, w: number, h: number ) => void, w = size ) {
@@ -287,7 +287,7 @@ function altimeter( r: number ): Gauge {
 }
 
 // Вариометр, м/с: ноль слева (9 часов), набор — стрелка вверх, снижение — вниз
-function vsi( r: number, max = 10 ): Gauge {
+function vsi( r: number, { max = 10 }: { max?: number } = {} ): Gauge {
 
 	const angleOf = ( v: number ) => ( - 90 + ( v / max ) * 170 ) * DEG;
 	const map = dial( ( x ) => {
@@ -451,8 +451,7 @@ function tach( r: number ): Gauge {
 
 }
 
-// vsi ждёт число max, а получает сам пункт панели (так было в JS) — исправлено отдельным коммитом
-const MAKERS: Record<string, Maker> = { asi, attitude, altimeter, vsi: vsi as unknown as Maker, heading, turn: turnCoordinator, tach };
+const MAKERS: Record<string, Maker> = { asi, attitude, altimeter, vsi, heading, turn: turnCoordinator, tach };
 
 // Панель: список приборов с позициями (м, в плоскости панели). Возвращает { node, update(state) }
 export function makePanel( items: PanelItem[], { r = 0.045 } = {} ) {
