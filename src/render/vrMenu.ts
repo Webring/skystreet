@@ -61,7 +61,7 @@ const ICON_OF: Record<string, string> = {
 	'exit-vehicle': 'logout', recenter: 'airline_seat_recline_normal',
 	respawn: 'restart_alt', comfort: 'visibility', 'clear-vehicles': 'delete_sweep', 'page:settings': 'settings', 'page:maps': 'map', 'page:mods': 'hub',
 	'exit-vr': 'logout', 'exit-pc': 'logout', close: 'play_arrow', 'page:main': 'arrow_back', 'page:areas': 'palette', 'area-reset': 'restart_alt',
-	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest',
+	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest', 'layer:imagery': 'public',
 	'map:test': 'location_city', 'page:heroes': 'expand_more', 'page:vehicles': 'expand_more',
 };
 const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды', heroes: 'Герои', vehicles: 'Транспорт' };
@@ -228,6 +228,7 @@ export class VRMenu {
 				{ id: 'layer:grass', label: 'Трава 3D', active: L.grass },
 				{ id: 'layer:fences', label: 'Заборы', active: L.fences },
 				{ id: 'layer:trees', label: 'Деревья', active: L.trees },
+				{ id: 'layer:imagery', label: 'Спутник', active: L.imagery },
 			], 64 );
 			const vols = [ [ 'master', 'Общая' ], [ 'sfx', 'Эффекты' ], [ 'wind', 'Ветер, газ' ], [ 'engine', 'Моторы' ] ];
 			vols.forEach( ( [ k, label ], i ) => {

@@ -74,6 +74,7 @@ export class GroundDetail {
 	loading: number | null;
 	timer: number;
 	disposed: boolean;
+	enabled: boolean;
 
 	// src — источник тайлов пакета с maxzoom выше, чем у подложки
 	constructor( { hf, baseMat, src, frame, anisotropy = 8 }: { hf: HeightField; baseMat: THREE.MeshLambertMaterial; src: TileSource; frame: Frame; anisotropy?: number } ) {
@@ -106,6 +107,7 @@ export class GroundDetail {
 		this.loading = null;
 		this.timer = 0;
 		this.disposed = false;
+		this.enabled = true;
 		this.regroup();
 
 	}
@@ -154,7 +156,7 @@ export class GroundDetail {
 	// cam — позиция камеры
 	update( cam: THREE.Vector3 | null | undefined, dt: number ) {
 
-		if ( this.disposed || ! cam ) return;
+		if ( this.disposed || ! this.enabled || ! cam ) return;
 		this.timer -= dt;
 		if ( this.timer > 0 || this.loading ) return;
 		this.timer = 0.3;
@@ -216,7 +218,7 @@ export class GroundDetail {
 		try {
 
 			const { canvas } = await composeImagery( this.src, this.frame, rect, { maxPx: TEX_PX, zoom: this.zoom, workers: 4 } );
-			if ( this.disposed ) return;
+			if ( this.disposed || ! this.enabled ) return;
 			const tex = canvasTexture( canvas, this.anisotropy );
 			// UV рельефа общие на всю карту: растягиваем текстуру на свой кусок
 			tex.repeat.set( this.K, this.K );
@@ -243,6 +245,24 @@ export class GroundDetail {
 	get detailCount() {
 
 		return this.slotOf.size;
+
+	}
+
+	setEnabled( on: boolean ) {
+
+		if ( this.enabled === on ) return;
+		this.enabled = on;
+		if ( on ) return;
+		for ( const m of this.materials.slice( 1 ) ) {
+
+			m.map?.dispose();
+			m.map = null;
+			m.needsUpdate = true;
+
+		}
+
+		this.slotOf.clear();
+		this.regroup();
 
 	}
 

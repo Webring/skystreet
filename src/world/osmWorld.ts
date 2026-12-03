@@ -264,6 +264,7 @@ export async function createPackageWorld(
 	// Спутник догружается в фоне: из пакета или из сети (первый источник, который ответил)
 	const bounds = { minX: hf.minX, minZ: hf.minZ, size: hf.size };
 	const imagery: { source: string | null; zoom: number | null } = { source: null, zoom: null }; // что легло подложкой (для статуса и автотестов)
+	let satTexture: THREE.Texture | null = null, satOn = true;
 	const imageryPromise = sources.length ? loadGroundImagery( sources, frame, bounds, {
 		maxPx: imageryMaxSize,
 		anisotropy,
@@ -273,6 +274,8 @@ export async function createPackageWorld(
 		if ( ! got ) throw new Error( 'ни один источник спутника не ответил' );
 		imagery.source = got.source.kind;
 		imagery.zoom = got.z;
+		satTexture = got.texture;
+		if ( ! satOn ) return got.texture;
 		groundMat.map = got.texture;
 		groundMat.color.set( 0xffffff );
 		groundMat.needsUpdate = true;
@@ -288,6 +291,18 @@ export async function createPackageWorld(
 		group,
 		layers,
 		setLayer( name, on ) {
+
+			if ( name === 'imagery' ) {
+
+				satOn = on;
+				groundMat.map = on ? satTexture : null;
+				groundMat.color.set( on && satTexture ? 0xffffff : 0x7d8471 );
+				groundMat.needsUpdate = true;
+				setAreaSatellite( cover.lawns, on ? satTexture : null, hf );
+				detail?.setEnabled( on );
+				return;
+
+			}
 
 			if ( layers[ name ] ) layers[ name ].visible = on;
 

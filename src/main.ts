@@ -139,7 +139,7 @@ const settings: {
 	seat: Record<string, number> & { fwd: number; up: number };
 	web: Record<string, number> & { range: number; len: number };
 } = {
-	layers: { roads: true, lawns: true, grass: true, fences: true, trees: true },
+	layers: { roads: true, lawns: true, grass: true, fences: true, trees: true, imagery: true },
 	vol: { master: 0.8, sfx: 1, wind: 1, engine: 1 },
 	areas: JSON.parse( JSON.stringify( AREA_DEFAULTS ) ),
 	seat: { fwd: 0, up: 0 }, // м: сдвиг глаз в кресле (вперёд — ближе к ручкам)
