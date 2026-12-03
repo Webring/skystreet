@@ -24,7 +24,7 @@ export const AREA_TYPES: Record<string, AreaStyle> = {
 	tartan: { label: 'Тартан и корты', color: 0xa9564a, dy: 0.052, tex: 'grass', order: 0.62 },
 	parking: { label: 'Парковки', color: 0x5a5d61, dy: 0.075, tex: 'asphalt', order: 0.7 },
 };
-const AREA_BY_K = [ 'grass', 'pitch', 'parking', 'playground', 'wood', 'water' ];
+const AREA_BY_K = [ 'grass', 'pitch', 'parking', 'playground', 'wood', 'water', 'grass', 'wood' ];
 const areaType = ( a: WorldArea ) => ( a.k === 1 && a.s ? 'tartan' : AREA_BY_K[ a.k ] );
 
 const BARRIER_STYLE: { h: number; tex: string; color: number; rep: number; post?: number }[] = [
@@ -944,7 +944,7 @@ export function buildLandcover(
 
 	for ( const a of data.areas || [] ) {
 
-		if ( a.k === 0 || a.k === 4 ) continue;
+		if ( a.k === 0 || a.k === 4 || a.k === 6 || a.k === 7 ) continue;
 		const ring = pairs( a.o );
 		const [ x0, z0, x1, z1 ] = bbox( ring );
 		block.add( { ring }, x0, z0, x1, z1 );
@@ -982,8 +982,8 @@ export function buildLandcover(
 
 	};
 
-	const fields = ( data.areas || [] ).filter( ( a ) => a.k === 0 || a.k === 4 )
-		.map( ( a ) => ( { ring: pairs( a.o ), holes: ( a.h || [] ).map( pairs ), density: a.k === 0 ? 0.75 : 0.35 } ) );
+	const fields = ( data.areas || [] ).filter( ( a ) => a.k === 0 || a.k === 4 || a.k === 6 || a.k === 7 )
+		.map( ( a ) => ( { ring: pairs( a.o ), holes: ( a.h || [] ).map( pairs ), density: a.k === 0 || a.k === 6 ? 0.75 : 0.35 } ) );
 	const grass = new GrassField( { fields, blocked, heightAt: ( x: number, z: number ) => hf.at( x, z ) } );
 	return { lawns: areas.group, areaMeshes: areas.meshes, fences, grass };
 

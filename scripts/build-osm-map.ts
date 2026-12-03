@@ -18,7 +18,8 @@ import path from 'node:path';
 import { PNG } from 'pngjs';
 import { writePackage, collectTiles, tileStats, remoteEntry, overviewZoom, type PackageFile } from './lib/flymap.ts';
 import { ESRI } from '../src/world/imagery.ts';
-import type { Manifest, ImagerySource, WorldArea, WorldBarrier, WorldBuilding, WorldRoad } from '../src/world/flymap/format.ts';
+import { encodeTerrainQ16, encodeWorld } from '../src/world/flymap/binary.ts';
+import type { Manifest, ImagerySource, WorldArea, WorldBarrier, WorldBuilding, WorldData, WorldRoad } from '../src/world/flymap/format.ts';
 
 // Данные OSM API 0.6 (map.json)
 type Tags = Record<string, string>;
@@ -680,25 +681,8 @@ const addTree = ( x: number, z: number ) => {
 
 };
 
-for ( const p of polys ) {
-
-	const t = p.tags;
-	let spacing = 0;
-	if ( t.natural === 'wood' || t.landuse === 'forest' ) spacing = 7;
-	else if ( t.natural === 'scrub' ) spacing = 11;
-	else if ( t.leisure === 'park' || t.leisure === 'garden' || t.landuse === 'recreation_ground' ) spacing = 16;
-	if ( ! spacing ) continue;
-	const xs = p.outer.map( ( q ) => q[ 0 ] ), zs = p.outer.map( ( q ) => q[ 1 ] );
-	for ( let x = Math.min( ...xs ); x < Math.max( ...xs ); x += spacing )
-		for ( let z = Math.min( ...zs ); z < Math.max( ...zs ); z += spacing ) {
-
-			const jx = x + ( rnd() - 0.5 ) * spacing * 0.8, jz = z + ( rnd() - 0.5 ) * spacing * 0.8;
-			if ( pointInPoly( jx, jz, p ) ) addTree( jx, jz );
-
-		}
-
-}
-
+// Лесные и парковые деревья в v2 сажаются процедурно на клиенте (scatterTrees из areas);
+// здесь сохраняем только явные деревья (tree и tree_row).
 for ( const n of nodes.values() ) if ( n.tags && n.tags.natural === 'tree' ) addTree( ...nodeXZ.get( n.id )! );
 for ( const w of ways.values() ) {
 
@@ -880,7 +864,7 @@ for ( const w of ways.values() ) {
 
 }
 
-// Покрытие земли: k 0 — газон/парк, 1 — спортплощадка, 2 — парковка, 3 — детская площадка, 4 — лес (подлесок), 5 — вода
+// Покрытие земли: k 0 — газон, 1 — спортплощадка, 2 — парковка, 3 — детская площадка, 4 — лес, 5 — вода, 6 — парк/сад, 7 — кустарник
 const areaKind = ( t: Tags ) => {
 
 	if ( t.amenity === 'parking' && t.parking !== 'underground' && t.parking !== 'multi-storey' ) return 2;
@@ -888,8 +872,10 @@ const areaKind = ( t: Tags ) => {
 	if ( t.leisure === 'playground' ) return 3;
 	if ( t.natural === 'water' ) return 5;
 	if ( t.natural === 'wood' || t.landuse === 'forest' ) return 4;
+	if ( t.natural === 'scrub' ) return 7;
+	if ( t.leisure === 'park' || t.leisure === 'garden' || t.landuse === 'recreation_ground' ) return 6;
 	if ( t.landuse === 'grass' || t.landuse === 'meadow' || t.landuse === 'village_green' || t.natural === 'grassland' ||
-		t.leisure === 'park' || t.leisure === 'garden' || t.landuse === 'recreation_ground' || t.surface === 'grass' ) return 0;
+		t.surface === 'grass' ) return 0;
 	return - 1;
 
 };
@@ -998,13 +984,15 @@ if ( SPAWN_AT ) {
 
 } );
 
-// ---------- Пакет .flymap ----------
-const world = { buildings, roads, junctions, crossings, barriers, areas, trees };
-const terrainBytes = Buffer.from( Float32Array.from( terrain ).buffer );
+// ---------- Пакет .flymap (v2) ----------
+const world: WorldData = { buildings, roads, crossings, barriers, areas, trees };
+const encodedWorld = encodeWorld( world, { proceduralTrees: true, computedJunctions: true, spawnBuilding } );
+const finalSpawnBuilding = encodedWorld.spawnBuilding ?? - 1;
+const terrainBytes = Buffer.from( encodeTerrainQ16( terrain, TERRAIN_RES ) );
 const sb = spawnBuilding >= 0 ? buildings[ spawnBuilding ] : null;
 const manifest: Manifest & { imagery: ImagerySource[] } = {
 	format: 'flymap',
-	version: 1,
+	version: 2,
 	id: NAME,
 	title: typeof args.title === 'string' ? args.title : NAME,
 	description: `OpenStreetMap + рельеф, ${( SIZE / 1000 ).toFixed( 1 )} × ${( SIZE / 1000 ).toFixed( 1 )} км`,
@@ -1013,9 +1001,9 @@ const manifest: Manifest & { imagery: ImagerySource[] } = {
 	origin: { lat: LAT0, lon: LON0, elevation: Math.round( h0 * 10 ) / 10 },
 	frame: 'mercator-local',
 	bounds: { minX, minZ, size: SIZE },
-	spawn: { x: Math.round( spawnXZ[ 0 ] * 100 ) / 100, z: Math.round( spawnXZ[ 1 ] * 100 ) / 100, building: spawnBuilding, yaw: 0, ...( sb?.n ? { name: sb.n } : {} ) },
-	world: { path: 'world.json' },
-	terrain: { path: 'terrain.f32', res: TERRAIN_RES, encoding: 'f32le' },
+	spawn: { x: Math.round( spawnXZ[ 0 ] * 100 ) / 100, z: Math.round( spawnXZ[ 1 ] * 100 ) / 100, building: finalSpawnBuilding, yaw: 0, ...( sb?.n ? { name: sb.n } : {} ) },
+	world: { path: 'world.bin', encoding: 'bin' },
+	terrain: { path: 'terrain.q16', res: TERRAIN_RES, encoding: 'q16d' },
 	imagery: [],
 	attribution: 'Здания, дороги, заборы, газоны и деревья © участники OpenStreetMap (ODbL) · Рельеф: Terrain Tiles (Mapzen/AWS, SRTM)',
 	licenses: [
@@ -1023,7 +1011,7 @@ const manifest: Manifest & { imagery: ImagerySource[] } = {
 		{ data: 'Terrain Tiles', license: 'см. источники', url: 'https://github.com/tilezen/joerd/blob/master/docs/attribution.md' },
 	],
 };
-const files = new Map<string, PackageFile>( [ [ 'world.json', JSON.stringify( world ) ], [ 'terrain.f32', terrainBytes ] ] );
+const files = new Map<string, PackageFile>( [ [ 'world.bin', Buffer.from( encodedWorld.bytes ) ], [ 'terrain.q16', terrainBytes ] ] );
 
 // Спутник по ссылке (запасной, если есть свои снимки): подложка z17, у камеры — сколько отдаёт сервер
 if ( ! args[ 'no-remote' ] ) {
@@ -1064,8 +1052,8 @@ writePackage( file, manifest, files );
 
 const withLevels = bPolys.filter( ( p ) => p.tags[ 'building:levels' ] || p.tags.height ).length;
 console.log( `Здания: ${buildings.length} (этажность из OSM у ${withLevels} из ${bPolys.length}, контуров заменено частями: ${skippedOutlines})` );
-console.log( `Деревья: ${trees.length / 3}` );
-console.log( `Заборы и стены: ${barriers.length}, участки покрытия: ${areas.length} (газоны ${areas.filter( ( a ) => a.k === 0 ).length}, площадки ${areas.filter( ( a ) => a.k === 1 || a.k === 3 ).length}, парковки ${areas.filter( ( a ) => a.k === 2 ).length}, лес ${areas.filter( ( a ) => a.k === 4 ).length})` );
+console.log( `Деревья: ${trees.length / 3} явных (лесные и парковые — процедурно из areas)` );
+console.log( `Заборы и стены: ${barriers.length}, участки покрытия: ${areas.length} (газоны/парки ${areas.filter( ( a ) => a.k === 0 || a.k === 6 ).length}, площадки ${areas.filter( ( a ) => a.k === 1 || a.k === 3 ).length}, парковки ${areas.filter( ( a ) => a.k === 2 ).length}, лес/кусты ${areas.filter( ( a ) => a.k === 4 || a.k === 7 ).length})` );
 console.log( `Дороги: ${roads.length} (магистрали ${roads.filter( ( r ) => r.k === 0 ).length}, улицы ${roads.filter( ( r ) => r.k === 1 ).length}, проезды ${roads.filter( ( r ) => r.k === 2 ).length}, дорожки ${roads.filter( ( r ) => r.k === 3 ).length}, трамвай ${roads.filter( ( r ) => r.k === 4 ).length}), перекрёстков ${junctions.length / 2}, зебр ${crossings.length / 4}` );
 console.log( `Рельеф: ${tmin.toFixed( 1 )}…${tmax.toFixed( 1 )} м относительно центра (центр ≈ ${h0.toFixed( 0 )} м над уровнем моря)` );
 console.log( `Старт: ${spawnBuilding >= 0 ? 'крыша «' + ( buildings[ spawnBuilding ].n || 'здание #' + spawnBuilding ) + '», ' + buildings[ spawnBuilding ].t + ' м' : 'на земле'}` );

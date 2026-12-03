@@ -69,15 +69,21 @@ The key ends up inside the file, so don't share that file.
 
 OpenStreetMap data is under the ODbL. A map built from it must credit "© OpenStreetMap contributors". The builder adds this credit, and the game shows it.
 
-## The `.flymap` format, version 1
+## The `.flymap` format, versions 1 and 2
 
-A `.flymap` file is a ZIP archive. Any archiver opens it, and you can build one from a folder by hand.
+A `.flymap` file is a ZIP archive. Any archiver opens it, and you can build one from a folder by hand. The game supports both **version 1** (`world.json` + `terrain.f32`) and the compact **version 2** (`world.bin` + `terrain.q16`).
+
+To convert an existing v1 map to compact v2 without re-downloading source data:
+
+```bash
+bun run flymap optimize maps/myplace.flymap [--out maps/myplace-v2.flymap]
+```
 
 ```
 myplace.flymap
 ├── manifest.json        required: what the map is and where its parts are
-├── world.json           buildings, roads, lawns, fences, trees
-├── terrain.f32          terrain height grid (optional, flat ground without it)
+├── world.bin            v2: buildings, roads, lawns, fences, trees (or world.json in v1)
+├── terrain.q16          v2: terrain height grid (or terrain.f32 in v1; optional)
 └── imagery/             satellite XYZ tiles (optional)
     ├── 17/54613/41457.jpg
     └── …
@@ -93,7 +99,7 @@ myplace.flymap
 ```json
 {
 	"format": "flymap",
-	"version": 1,
+	"version": 2,
 	"id": "myplace",
 	"title": "My place",
 	"description": "OpenStreetMap + terrain, 2.8 × 2.8 km",
@@ -101,8 +107,8 @@ myplace.flymap
 	"frame": "mercator-local",
 	"bounds": { "minX": -1400.0, "minZ": -1400.0, "size": 2805.0 },
 	"spawn": { "x": -120.0, "z": -80.0, "building": 204, "yaw": 0, "name": "Main building" },
-	"world": { "path": "world.json" },
-	"terrain": { "path": "terrain.f32", "res": 129, "encoding": "f32le" },
+	"world": { "path": "world.bin", "encoding": "bin" },
+	"terrain": { "path": "terrain.q16", "res": 129, "encoding": "q16d" },
 	"imagery": [
 		{ "type": "tiles", "path": "imagery/{z}/{x}/{y}.jpg", "minzoom": 15, "maxzoom": 19, "attribution": "Imagery: …" },
 		{ "type": "remote", "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "zoom": 17, "maxzoom": 19, "attribution": "Imagery: Esri, Maxar, Earthstar Geographics" }
@@ -114,7 +120,7 @@ myplace.flymap
 | Field | Required | Meaning |
 |---|---|---|
 | `format` | yes | Always `"flymap"`. |
-| `version` | yes | Format version, now `1`. The game refuses maps newer than it understands. |
+| `version` | yes | Format version, now `2` (`1` and `2` are supported). The game refuses maps newer than it understands. |
 | `id` | yes | Map key: lowercase Latin letters, digits, `-` and `_`, up to 40 characters. Installing a map with the same `id` replaces the old one. `test` is taken. |
 | `title` | yes | Name in the lists and the VR menu. |
 | `description` | no | Line under the name. |
@@ -122,8 +128,8 @@ myplace.flymap
 | `frame` | no | Coordinate system. Only `"mercator-local"`, the default. |
 | `bounds` | yes | The map square in local meters: northwest corner `minX`, `minZ` and side `size`. Terrain and imagery cover it, and the player can't leave it. |
 | `spawn` | no | Start point. `x`, `z` in meters. `building` is an index in `world.buildings` to start on its roof (`-1` or none: on the ground). `yaw` is the view direction in radians, 0 is north, π/2 is west. `name` is a label. |
-| `world` | yes | `{ "path": "world.json" }`. |
-| `terrain` | no | `{ "path", "res", "encoding": "f32le" }`. |
+| `world` | yes | `{ "path": "world.bin", "encoding": "bin" }` (or `{ "path": "world.json" }` / `"encoding": "json"` in v1). |
+| `terrain` | no | `{ "path", "res", "encoding": "q16d" }` (or `"f32le"` in v1). |
 | `imagery` | no | Imagery sources in order of preference (below). |
 | `attribution` | no | Data credits, shown in the game together with the imagery credit. |
 | `licenses`, `created`, `generator` | no | For people and tools. |
@@ -152,12 +158,17 @@ An object whose fields are layers. A missing layer is empty. Coordinates are `me
 | `junctions` | `[x, z, …]`: intersections (no markings there). |
 | `crossings` | `[x, z, angle, width, …]`: pedestrian crossings, angle of the road in radians. |
 | `barriers` | Array of fences. `p` line, `t` kind (0 fence, 1 wall, 2 hedge, 3 guard rail, 4 retaining wall), `h` height in m, `g` gates as `[vertex index, opening width, …]`. |
-| `areas` | Array of areas. `o` outline, `h` holes, `k` kind (0 lawn or park, 1 sports pitch, 2 parking, 3 playground, 4 forest, 5 water), `s: 1` red track surface. |
-| `trees` | `[x, z, scale, …]`: single trees. |
+| `areas` | Array of areas. `o` outline, `h` holes, `k` kind (0 lawn, 1 sports pitch, 2 parking, 3 playground, 4 forest, 5 water, 6 park/garden, 7 scrub), `s: 1` red track surface. |
+| `trees` | `[x, z, scale, …]`: single trees. In v2 with `proceduralTrees`, forest (`k = 4`), scrub (`k = 7`) and park (`k = 6`) trees are scattered procedurally when loading the map. |
 
-### `terrain.f32`
+### `world.bin` (v2, `encoding: "bin"`)
 
-A `res × res` grid of little-endian `float32` heights with no header: exactly `res · res · 4` bytes. Rows go north to south (from `minZ` to `minZ + size`), each row west to east. Grid step is `size / (res − 1)`. Heights are meters above `origin.elevation`, so about 0 at the center.
+Binary column-oriented (SoA) world representation: `FLYW` header (6 bytes: magic, version `1`, flags `proceduralTrees` and `computedJunctions`), color palette, rectangles and polygons after Douglas-Peucker simplification (`eps = 0.12` m), roads (`eps = 0.25` m with pinned T-junctions and merged adjacent segments), crossings, barriers with gates (`eps = 0.20` m), areas (`eps = 0.25` m), and explicit trees. Coordinates are sorted along a Morton Z-order curve and stored as quantized ZigZag Varint deltas. When `computedJunctions` is set, road junctions are reconstructed on the client and take 0 bytes in the archive.
+
+### `terrain.q16` (v2, `encoding: "q16d"`) and `terrain.f32` (v1, `encoding: "f32le"`)
+
+- `terrain.q16` (`8 + res · res · 2` bytes): 8-byte header (`f32le min`, `f32le scale` ≥ 0.01 m) followed by `int16le` quantized deltas predicted from `left + up − diag`. Accuracy is ≤ 1 cm for elevation spans up to ~655 m.
+- `terrain.f32` (`res · res · 4` bytes): `res × res` grid of little-endian `float32` heights with no header. Rows go north to south (from `minZ` to `minZ + size`), each row west to east. Grid step is `size / (res − 1)`. Heights are meters above `origin.elevation`.
 
 ### Imagery
 
