@@ -189,6 +189,34 @@ function pointInRing( x: number, z: number, r: XZ[] ) {
 
 }
 
+function bandEdges( r: XZ[], z0: number, z1: number ) {
+
+	const out: number[] = [];
+	for ( let i = 0, j = r.length - 1; i < r.length; j = i ++ ) {
+
+		const [ xi, zi ] = r[ i ], [ xj, zj ] = r[ j ];
+		if ( Math.max( zi, zj ) >= z0 && Math.min( zi, zj ) <= z1 ) out.push( xi, zi, xj, zj );
+
+	}
+
+	return out;
+
+}
+
+function pointInEdges( x: number, z: number, e: number[] ) {
+
+	let inside = false;
+	for ( let k = 0; k < e.length; k += 4 ) {
+
+		const xi = e[ k ], zi = e[ k + 1 ], xj = e[ k + 2 ], zj = e[ k + 3 ];
+		if ( ( zi > z ) !== ( zj > z ) && x < ( ( xj - xi ) * ( z - zi ) ) / ( zj - zi ) + xi ) inside = ! inside;
+
+	}
+
+	return inside;
+
+}
+
 // Сетка для быстрых запросов «какие полигоны рядом»
 class PolyGrid<T> {
 
@@ -790,11 +818,12 @@ export class GrassField {
 		let s = ( ( ci * 73856093 ) ^ ( cj * 19349663 ) ) >>> 0 || 1;
 		const r = () => ( s = ( s * 16807 ) % 2147483647 ) / 2147483647;
 		const step = 1.0;
+		const local = fields.map( ( f ) => ( { f, ring: bandEdges( f.ring, z0, z0 + c + step ), holes: ( f.holes || [] ).map( ( h ) => bandEdges( h, z0, z0 + c + step ) ) } ) );
 		for ( let gx = 0; gx < c; gx += step ) for ( let gz = 0; gz < c; gz += step ) {
 
 			const x = x0 + gx + r() * step, z = z0 + gz + r() * step;
 			if ( this.exclusions.some( ( e ) => Math.hypot( x - e.x, z - e.z ) < e.r ) ) continue;
-			const f = fields.find( ( q ) => pointInRing( x, z, q.ring ) && ! ( q.holes || [] ).some( ( h ) => pointInRing( x, z, h ) ) );
+			const f = local.find( ( q ) => pointInEdges( x, z, q.ring ) && ! q.holes.some( ( h ) => pointInEdges( x, z, h ) ) )?.f;
 			if ( ! f || r() > f.density ) continue;
 			if ( this.blocked( x, z ) ) continue;
 			pts.push( x, z );
