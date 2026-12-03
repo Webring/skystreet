@@ -29,6 +29,8 @@ The map is built from [OpenStreetMap](https://www.openstreetmap.org) and covers 
 
 - **Start on a roof:** `--spawn-osm way/123456`. To find the number, click "Query features" (the arrow with a question mark on the right) on openstreetmap.org, click the building and open it: the page address ends with `way/123456`.
 - **Bigger or smaller square:** `--tiles 16` is the default. `--tiles 24` makes the side 1.5 times longer, and the map heavier for the headset.
+- **Start at a point:** `--spawn <latitude>,<longitude>`. If a building stands there, you start on its roof, otherwise on the ground.
+- **Rectangular area:** `--bbox <south>,<west>,<north>,<east>` instead of `--lat` and `--lon`. Buildings, roads and trees come only from inside the rectangle, and the map square is sized to cover it. The rest of the square keeps terrain and imagery. Large areas (bigger than `--tiles 16`) are downloaded from the Overpass API in 4 km pieces. A bigger map is heavier for the headset, and terrain and imagery far from you get coarser.
 
 ### Better satellite imagery
 

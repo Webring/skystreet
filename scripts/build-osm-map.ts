@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
-import { writePackage, collectTiles, tileStats, remoteEntry, type PackageFile } from './lib/flymap.ts';
+import { writePackage, collectTiles, tileStats, remoteEntry, overviewZoom, type PackageFile } from './lib/flymap.ts';
 import { ESRI } from '../src/world/imagery.ts';
 import type { Manifest, ImagerySource, WorldArea, WorldBarrier, WorldBuilding, WorldRoad } from '../src/world/flymap/format.ts';
 
@@ -40,18 +40,43 @@ const args = Object.fromEntries(
 	}, [] as [ string, string | true ][] ),
 ) as Record<string, string | true | undefined>;
 
+function parseLatLon( flag: string, n: number ) {
+
+	const v = args[ flag ];
+	if ( v === undefined ) return null;
+	const parts = typeof v === 'string' ? v.split( ',' ).map( ( s ) => parseFloat( s.trim() ) ) : [];
+	if ( parts.length !== n || parts.some( ( p ) => ! Number.isFinite( p ) ) ) throw new Error( `--${flag}: нужно ${n} числа через запятую (градусы), а пришло «${v}»` );
+	return parts;
+
+}
+
+function bboxSquare( [ s, w, n, e ]: number[] ) {
+
+	const k = 2 ** 17, rad = Math.PI / 180;
+	const tX = ( lon: number ) => ( ( lon + 180 ) / 360 ) * k;
+	const tY = ( lat: number ) => ( ( 1 - Math.asinh( Math.tan( lat * rad ) ) / Math.PI ) / 2 ) * k;
+	const xa = tX( w ), xb = tX( e ), ya = tY( n ), yb = tY( s );
+	const tiles = 2 * Math.ceil( ( Math.max( xb - xa, yb - ya ) + 2 ) / 2 );
+	const yc = ( ya + yb ) / 2;
+	return { lat: Math.atan( Math.sinh( Math.PI * ( 1 - ( 2 * yc ) / k ) ) ) / rad, lon: ( w + e ) / 2, tiles };
+
+}
+
+const BBOX = parseLatLon( 'bbox', 4 );
+if ( BBOX && ( BBOX[ 0 ] >= BBOX[ 2 ] || BBOX[ 1 ] >= BBOX[ 3 ] ) ) throw new Error( `--bbox: порядок юг,запад,север,восток, а пришло ${BBOX.join( ',' )}` );
+const SPAWN_AT = parseLatLon( 'spawn', 2 );
+const SQUARE = BBOX ? bboxSquare( BBOX ) : null;
 const NAME = ( args.name || 'map' ) as string;
-const LAT0 = parseFloat( args.lat as string );
-const LON0 = parseFloat( args.lon as string );
-const N_TILES = parseInt( ( args.tiles || '16' ) as string, 10 );
+const LAT0 = SQUARE ? SQUARE.lat : parseFloat( args.lat as string );
+const LON0 = SQUARE ? SQUARE.lon : parseFloat( args.lon as string );
+const N_TILES = SQUARE ? SQUARE.tiles : parseInt( ( args.tiles || '16' ) as string, 10 );
 const Z_IMG = 17;
 const Z_DEM = 14;
-const TERRAIN_RES = 129;
 const UA = 'skystreet-map-builder/0.1 (personal VR prototype)';
 
 if ( ! Number.isFinite( LAT0 ) || ! Number.isFinite( LON0 ) ) {
 
-	console.error( 'Нужны --lat и --lon' );
+	console.error( 'Нужны --lat и --lon (или --bbox юг,запад,север,восток)' );
 	process.exit( 1 );
 
 }
@@ -85,17 +110,24 @@ const latMax = tile2lat( y0, Z_IMG ), latMin = tile2lat( y0 + N_TILES, Z_IMG );
 const [ minX, minZ ] = toLocal( latMax, lonMin );
 const [ maxX, maxZ ] = toLocal( latMin, lonMax );
 const SIZE = maxX - minX;
+let TERRAIN_RES = 129;
+while ( SIZE / ( TERRAIN_RES - 1 ) > 25 && TERRAIN_RES < 513 ) TERRAIN_RES = TERRAIN_RES * 2 - 1;
+const OSM_BOX = BBOX ?? [ latMin, lonMin, latMax, lonMax ];
+if ( OSM_BOX[ 0 ] < latMin || OSM_BOX[ 1 ] < lonMin || OSM_BOX[ 2 ] > latMax || OSM_BOX[ 3 ] > lonMax ) throw new Error( `--bbox ${OSM_BOX.join( ',' )} не влез в квадрат ${latMin},${lonMin} – ${latMax},${lonMax}` );
+const [ boxMinX, boxMinZ ] = toLocal( OSM_BOX[ 2 ], OSM_BOX[ 1 ] );
+const [ boxMaxX, boxMaxZ ] = toLocal( OSM_BOX[ 0 ], OSM_BOX[ 3 ] );
+if ( BBOX ) console.log( `Дома, дороги и деревья: ${( ( boxMaxX - boxMinX ) / 1000 ).toFixed( 1 )} × ${( ( boxMaxZ - boxMinZ ) / 1000 ).toFixed( 1 )} км внутри квадрата` );
 console.log( `Область: ${SIZE.toFixed( 0 )} × ${( maxZ - minZ ).toFixed( 0 )} м, bbox ${latMin.toFixed( 5 )},${lonMin.toFixed( 5 )} – ${latMax.toFixed( 5 )},${lonMax.toFixed( 5 )}` );
 
 // ---------- Загрузка ----------
-async function fetchRetry( url: string, opts: RequestInit = {}, tries = 4 ) {
+async function fetchRetry( url: string, opts: RequestInit = {}, tries = 4, timeoutMs = 120000 ) {
 
 	let last: unknown;
 	for ( let i = 0; i < tries; i ++ ) {
 
 		try {
 
-			const res = await fetch( url, { ...opts, headers: { 'User-Agent': UA, ...( opts.headers || {} ) }, signal: AbortSignal.timeout( 120000 ) } );
+			const res = await fetch( url, { ...opts, headers: { 'User-Agent': UA, ...( opts.headers || {} ) }, signal: AbortSignal.timeout( timeoutMs ) } );
 			if ( res.ok ) return res;
 			last = new Error( `${res.status} ${res.statusText} — ${url}` );
 
@@ -147,10 +179,114 @@ async function loadOSM() {
 
 }
 
+const OVERPASS = [ 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter' ];
+const OVERPASS_PIECE_M = 2000;
+
+function overpassQuery( s: number, w: number, n: number, e: number ) {
+
+	return `[out:json][timeout:180][maxsize:268435456][bbox:${s.toFixed( 6 )},${w.toFixed( 6 )},${n.toFixed( 6 )},${e.toFixed( 6 )}];
+(
+  nwr[building];
+  nwr["building:part"];
+  way[highway];
+  node[highway=crossing];
+  way[railway=tram];
+  nwr[barrier];
+  nwr[landuse];
+  nwr[leisure];
+  nwr[natural];
+  nwr[amenity=parking];
+  nwr[surface=grass];
+);
+(._;>;);
+out body;`;
+
+}
+
+async function overpassFetch( query: string ) {
+
+	const fails: string[] = [];
+	for ( const url of OVERPASS ) {
+
+		try {
+
+			const res = await fetchRetry( url, { method: 'POST', body: new URLSearchParams( { data: query } ) }, 1, 300000 );
+			const text = await res.text();
+			const json = JSON.parse( text ) as { elements: OsmElement[]; remark?: string };
+			if ( json.remark ) throw new Error( `отдал не целиком: ${json.remark}` );
+			return { text, json };
+
+		} catch ( err ) {
+
+			fails.push( `${url}: ${( err as Error ).message}` );
+			console.log( `  ${url}: ${( err as Error ).message}` );
+
+		}
+
+	}
+
+	throw new Error( fails.join( '\n' ) );
+
+}
+
+async function overpassPiece( s: number, w: number, n: number, e: number, depth: number, out: Map<string, OsmElement> ) {
+
+	const file = path.join( RAW, `${NAME}-overpass-${s.toFixed( 5 )}_${w.toFixed( 5 )}_${n.toFixed( 5 )}_${e.toFixed( 5 )}.json` );
+	let json: { elements: OsmElement[] };
+	if ( fs.existsSync( file ) && ! args.refresh ) {
+
+		json = JSON.parse( fs.readFileSync( file, 'utf8' ) );
+
+	} else {
+
+		try {
+
+			const got = await overpassFetch( overpassQuery( s, w, n, e ) );
+			fs.writeFileSync( file, got.text );
+			json = got.json;
+			await new Promise( ( r ) => setTimeout( r, 2000 ) );
+
+		} catch ( err ) {
+
+			if ( depth >= 2 ) throw new Error( `Overpass не отдал ${s.toFixed( 5 )},${w.toFixed( 5 )} – ${n.toFixed( 5 )},${e.toFixed( 5 )} даже мелким куском:\n${( err as Error ).message}` );
+			console.log( '  делю кусок на 4 и пробую по частям' );
+			const ms = ( s + n ) / 2, mw = ( w + e ) / 2;
+			for ( const [ a, b, c, d ] of [ [ s, w, ms, mw ], [ s, mw, ms, e ], [ ms, w, n, mw ], [ ms, mw, n, e ] ] ) await overpassPiece( a, b, c, d, depth + 1, out );
+			return;
+
+		}
+
+	}
+
+	for ( const el of json.elements ) out.set( el.type + el.id, el );
+
+}
+
+async function loadOverpass() {
+
+	const [ s, w, n, e ] = OSM_BOX;
+	const nx = Math.max( 1, Math.ceil( ( boxMaxX - boxMinX ) / OVERPASS_PIECE_M ) );
+	const nz = Math.max( 1, Math.ceil( ( boxMaxZ - boxMinZ ) / OVERPASS_PIECE_M ) );
+	const elements = new Map<string, OsmElement>();
+	let k = 0;
+	for ( let i = 0; i < nx; i ++ ) for ( let j = 0; j < nz; j ++ ) {
+
+		const a = w + ( ( e - w ) * i ) / nx, b = w + ( ( e - w ) * ( i + 1 ) ) / nx;
+		const c = s + ( ( n - s ) * j ) / nz, d = s + ( ( n - s ) * ( j + 1 ) ) / nz;
+		console.log( `Overpass ← кусок ${++ k}/${nx * nz}: ${c.toFixed( 4 )},${a.toFixed( 4 )} – ${d.toFixed( 4 )},${b.toFixed( 4 )}` );
+		await overpassPiece( c, a, d, b, 0, elements );
+
+	}
+
+	return [ ...elements.values() ];
+
+}
+
 async function loadDEM() {
 
-	const txa = Math.floor( tileXf( lonMin, Z_DEM ) ), txb = Math.floor( tileXf( lonMax, Z_DEM ) );
-	const tya = Math.floor( tileYf( latMax, Z_DEM ) ), tyb = Math.floor( tileYf( latMin, Z_DEM ) );
+	const m = 2 / 256;
+	const txa = Math.floor( tileXf( lonMin, Z_DEM ) - m ), txb = Math.floor( tileXf( lonMax, Z_DEM ) + m );
+	const tya = Math.floor( tileYf( latMax, Z_DEM ) - m ), tyb = Math.floor( tileYf( latMin, Z_DEM ) + m );
 	const tiles = new Map<string, PNG>();
 	for ( let x = txa; x <= txb; x ++ ) for ( let y = tya; y <= tyb; y ++ ) {
 
@@ -368,7 +504,7 @@ function pickStyle( tags: Tags, levels: number, area: number, h: number ) {
 }
 
 // ---------- main ----------
-const elements = await loadOSM();
+const elements = BBOX || N_TILES > 16 ? await loadOverpass() : await loadOSM();
 const heightAtLatLon = await loadDEM();
 
 const nodes = new Map<number, OsmNode>(), ways = new Map<number, OsmWay>(), rels: OsmRelation[] = [];
@@ -533,12 +669,13 @@ bPolys.forEach( ( p ) => {
 
 } );
 const inBuilding = ( x: number, z: number ) => ( bGrid.get( Math.floor( x / CELL ) + ',' + Math.floor( z / CELL ) ) || [] ).some( ( p ) => pointInPoly( x, z, p ) );
-const inBounds = ( x: number, z: number ) => x > minX && x < maxX && z > minZ && z < maxZ;
+const inBounds = ( x: number, z: number ) => x > minX && x < maxX && z > minZ && z < maxZ && x > boxMinX && x < boxMaxX && z > boxMinZ && z < boxMaxZ;
+const MAX_TREES = Math.round( 15000 * Math.max( 1, N_TILES / 16 ) );
 let seed = 1;
 const rnd = () => ( seed = ( seed * 16807 ) % 2147483647 ) / 2147483647;
 const addTree = ( x: number, z: number ) => {
 
-	if ( trees.length / 3 >= 15000 || ! inBounds( x, z ) || inBuilding( x, z ) ) return;
+	if ( ! inBounds( x, z ) || inBuilding( x, z ) ) return;
 	trees.push( Math.round( x * 10 ) / 10, Math.round( z * 10 ) / 10, Math.round( ( 0.7 + rnd() * 0.6 ) * 100 ) / 100 );
 
 };
@@ -574,6 +711,16 @@ for ( const w of ways.values() ) {
 		for ( let s = 0; s < L; s += 7 ) addTree( ax + ( ( bx - ax ) * s ) / L, az + ( ( bz - az ) * s ) / L );
 
 	}
+
+}
+
+const treeCandidates = trees.length / 3;
+if ( treeCandidates > MAX_TREES ) {
+
+	const keep = MAX_TREES / treeCandidates;
+	const all = trees.splice( 0 );
+	for ( let i = 0; i < all.length; i += 3 ) if ( rnd() < keep ) trees.push( all[ i ], all[ i + 1 ], all[ i + 2 ] );
+	console.log( `Деревьев набралось ${treeCandidates}, оставлено равномерно ${trees.length / 3} (предел ${MAX_TREES})` );
 
 }
 
@@ -834,7 +981,18 @@ if ( spawnFromOsm >= 0 ) {
 
 }
 
-if ( spawnBuilding < 0 ) buildings.forEach( ( b, i ) => {
+if ( SPAWN_AT ) {
+
+	const [ sx, sz ] = toLocal( SPAWN_AT[ 0 ], SPAWN_AT[ 1 ] );
+	if ( ! ( sx > minX + 10 && sx < maxX - 10 && sz > minZ + 10 && sz < maxZ - 10 ) ) throw new Error( `--spawn ${SPAWN_AT.join( ',' )} вне карты` );
+	spawnXZ = [ sx, sz ];
+	buildings.forEach( ( b, i ) => {
+
+		if ( pointInRing( sx, sz, ringOf( b ) ) && ( spawnBuilding < 0 || b.t > buildings[ spawnBuilding ].t ) ) spawnBuilding = i;
+
+	} );
+
+} else if ( spawnBuilding < 0 ) buildings.forEach( ( b, i ) => {
 
 	if ( spawnBuilding < 0 && pointInRing( 0, 0, ringOf( b ) ) ) spawnBuilding = i;
 
@@ -873,7 +1031,7 @@ if ( ! args[ 'no-remote' ] ) {
 	const custom = typeof args[ 'remote-url' ] === 'string';
 	const entry = await remoteEntry( manifest, {
 		url: custom ? args[ 'remote-url' ] as string : ESRI.url,
-		zoom: Z_IMG,
+		zoom: Math.min( Z_IMG, overviewZoom( manifest ) ),
 		maxzoom: ( args[ 'remote-maxzoom' ] ?? 'auto' ) as string,
 		attribution: typeof args[ 'remote-attribution' ] === 'string' ? args[ 'remote-attribution' ] : custom ? '' : ESRI.attribution,
 	} );
