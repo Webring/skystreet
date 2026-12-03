@@ -5,6 +5,7 @@ import { makeInput, makeEdgeState, updateEdges, type Input } from './physics/inp
 import { XRInput } from './app/xrInput.ts';
 import { Rumble } from './app/rumble.ts';
 import { DesktopInput } from './app/desktopInput.ts';
+import { Journal } from './app/journal.ts';
 import { createSky } from './render/sky.ts';
 import { Cable } from './render/cables.ts';
 import { HandModel, VEHICLE_LOOK } from './render/handModel.ts';
@@ -164,6 +165,8 @@ const ui = {
 	menu: $( 'menu' ), status: $( 'status' ), enterVR: $<HTMLButtonElement>( 'enter-vr' ), playPC: $<HTMLButtonElement>( 'play-pc' ),
 	hud: $( 'hud' ), cross: $( 'cross' ), attribution: $( 'attribution' ), comfort: $<HTMLInputElement>( 'comfort' ),
 	modAdd: $<HTMLDetailsElement>( 'mod-add' ), modUrl: $<HTMLInputElement>( 'mod-url' ),
+	journalOn: $<HTMLInputElement>( 'journal-on' ), journalStatus: $( 'journal-status' ),
+	journalDownload: $<HTMLButtonElement>( 'journal-download' ), journalClear: $<HTMLButtonElement>( 'journal-clear' ),
 };
 
 const DEFAULT_CABLE = { color: 0x2b2b2b, tipColor: 0xc0c6cc, radius: 0.012 };
@@ -216,6 +219,7 @@ hands[ 0 ].screenMount.add( wrist.mesh );
 const belt = new Belt();
 scene.add( belt.group );
 const banner = new Banner();
+const journal = new Journal();
 const vignette = new Vignette();
 camera.add( banner.mesh, vignette.mesh );
 const cape = new Cape();
@@ -462,6 +466,7 @@ async function loadWorld() {
 	}
 
 	scene.add( world.group );
+	journal.add( `карта: ${worldId}${worldSummary()}` );
 	scene.fog = new THREE.Fog( world.fog.color, world.fog.near, world.fog.far );
 	ui.attribution.textContent = world.attribution || '';
 
@@ -625,6 +630,7 @@ function onSimEvent( ...[ type, data ]: SimEventArgs ) {
 			applyModeVisuals( data.name );
 			highlightMode( data.name );
 			store.set( 'mode', data.name );
+			journal.add( `герой: ${data.name}` );
 			if ( ! seated ) banner.show( sim!.mode.label, hero( data.name ).hints[ side() ], 3.5 );
 			break;
 
@@ -889,6 +895,7 @@ function enterVehicle( v: Vehicle ) {
 	sim!.mode.enter( sim! );
 	seated = v;
 	v.enter();
+	journal.add( `сел: ${v.kind}` );
 	if ( renderer.xr.isPresenting ) calibrateSeat();
 	else {
 
@@ -915,6 +922,7 @@ function exitVehicle() {
 	const headYawWorld = input.head.yaw;
 	v.exit();
 	seated = null;
+	journal.add( `вышел: ${v.kind}` );
 	audio.engine( null );
 	const p = sim!.player;
 	const out = v.worldPoint( v.exitPoint, new THREE.Vector3() );
@@ -1260,6 +1268,78 @@ ui.comfort.addEventListener( 'change', () => {
 
 } );
 
+function worldSummary() {
+
+	if ( ! world ) return '';
+	const counts = ( [ [ 'домов', world.buildingCount ], [ 'деревьев', world.treeCount ], [ 'дорог', world.roadCount ] ] as const )
+		.filter( ( [ , v ] ) => v !== undefined ).map( ( [ k, v ] ) => `${k} ${v}` );
+	return ` «${world.name}»${counts.length ? ', ' + counts.join( ', ' ) : ''}`;
+
+}
+
+function journalHeader() {
+
+	return [
+		`Skystreet ${location.origin}${location.pathname}${location.search}`,
+		`браузер: ${navigator.userAgent}`,
+		`экран: ${innerWidth}×${innerHeight}, плотность ${devicePixelRatio}`,
+		`карта: ${worldId}${worldSummary()}`,
+		`герой: ${sim?.modeName ?? '-'}${seated ? `, в транспорте ${seated.kind}` : ''}`,
+		`моды: ${modManager.list().filter( ( m ) => ! m.builtin || ! m.enabled ).map( ( m ) => `${m.id}${m.enabled ? '' : ' (выкл)'}` ).join( ', ' ) || 'только встроенные'}`,
+		`слои: ${Object.entries( world?.layers ?? {} ).map( ( [ k, o ] ) => `${k} ${o.visible ? 'вкл' : 'выкл'}` ).join( ', ' )}`,
+	];
+
+}
+
+function setJournal( on: boolean ) {
+
+	if ( on ) journal.start( renderer.getContext(), journalHeader() );
+	else journal.stop();
+	ui.journalOn.checked = on;
+	store.set( 'journal', on ? '1' : '0' );
+	showJournal();
+
+}
+
+function showJournal() {
+
+	const n = journal.lines.length + journal.dropped;
+	ui.journalStatus.textContent = journal.on
+		? `Идёт запись: ${n} строк. Играй, потом выйди из VR и скачай файл`
+		: n ? `Запись остановлена: ${n} строк. Скачай файл и пришли разработчику` : 'Долгие кадры, ошибки и события игры. Включи, поиграй, потом скачай файл';
+	ui.journalDownload.disabled = ! journal.lines.length;
+	ui.journalClear.disabled = ! journal.lines.length;
+
+}
+
+ui.journalOn.addEventListener( 'change', () => setJournal( ui.journalOn.checked ) );
+ui.journalDownload.addEventListener( 'click', () => {
+
+	journal.add( 'файл журнала скачан' );
+	const a = document.createElement( 'a' );
+	a.href = URL.createObjectURL( new Blob( [ journal.text() ], { type: 'text/plain;charset=utf-8' } ) );
+	a.download = journal.fileName();
+	document.body.append( a );
+	a.click();
+	a.remove();
+	setTimeout( () => URL.revokeObjectURL( a.href ), 10000 );
+	showJournal();
+
+} );
+ui.journalClear.addEventListener( 'click', () => {
+
+	journal.clear();
+	if ( journal.on ) journal.add( '--- журнал очищен, запись продолжается ---' );
+	showJournal();
+
+} );
+setInterval( () => {
+
+	if ( ! ui.menu.hidden ) showJournal();
+
+}, 1000 );
+setJournal( store.get( 'journal' ) === '1' );
+
 let vrSupported = false;
 function updateVRButton() {
 
@@ -1283,11 +1363,13 @@ ui.enterVR.addEventListener( 'click', async () => {
 		audio.start();
 		const session = await navigator.xr!.requestSession( 'immersive-vr', { optionalFeatures: [ 'local-floor', 'bounded-floor', 'hand-tracking' ] } );
 		await renderer.xr.setSession( session );
+		journal.add( `VR: сессия началась, ${session.frameRate ?? '?'} Гц` );
 		ui.menu.hidden = true;
 		hadHead = false;
 		banner.show( sim!.mode.label, heroHint( false ) + ' · Запястье — меню', 5 );
 		session.addEventListener( 'end', () => {
 
+			journal.add( 'VR: сессия закончилась' );
 			ui.menu.hidden = false;
 			hadHead = false;
 			if ( menu.open ) menu.hide();
@@ -1943,8 +2025,19 @@ function render( dt: number ) {
 
 }
 
+function frameContext() {
+
+	if ( ! sim ) return '-';
+	const p = seated ? seated.phys.pos : sim.player.pos;
+	const speed = Math.round( ( seated ? seated.phys.speed : sim.player.vel.length() ) * 3.6 );
+	const ground = world?.collision.ground ? world.collision.ground.at( p.x, p.z ) : 0;
+	return `${seated ? seated.kind : sim.modeName} ${speed} км/ч, ${( p.y - ground ).toFixed( 0 )} м над землёй`;
+
+}
+
 function frame( time: number ) {
 
+	journal.beginFrame( time, renderer.xr.isPresenting ? renderer.xr.getSession()?.frameRate ?? null : null, frameContext );
 	timer.update( time );
 	const dt = Math.min( timer.getDelta(), 1 / 20 );
 	if ( window.__game?.manual ) {
@@ -1954,8 +2047,11 @@ function frame( time: number ) {
 
 	}
 
+	const t0 = performance.now();
 	update( dt );
+	const t1 = performance.now();
 	render( dt );
+	journal.endFrame( t1 - t0, performance.now() - t1 );
 
 }
 
