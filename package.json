@@ -20,11 +20,13 @@
     "map": "bun scripts/build-osm-map.ts"
   },
   "dependencies": {
+    "leaflet": "^1.9.4",
     "three": "^0.187.0",
     "three-mesh-bvh": "^0.10.0"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "@types/leaflet": "^1.9.23",
     "@types/pngjs": "^6.0.5",
     "@types/three": "~0.187.0",
     "pngjs": "^7.0.0",

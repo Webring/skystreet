@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<meta name="theme-color" content="#11131a" />
+	<title>Skystreet: конструктор карт</title>
+	<link rel="icon" href="../src/icons/favicon.ico" sizes="32x32" />
+	<link rel="icon" href="../src/icons/favicon.svg" type="image/svg+xml" />
+	<link rel="apple-touch-icon" href="../src/icons/apple-touch-icon.png" />
+	<link rel="stylesheet" href="../node_modules/leaflet/dist/leaflet.css" />
+	<link rel="stylesheet" href="../src/style.css" />
+	<link rel="stylesheet" href="../src/mapmaker/style.css" />
+</head>
+<body class="maker">
+	<div id="map" aria-label="Карта: передвигай, чтобы выбрать место"></div>
+
+	<aside class="panel">
+		<header class="panel-head">
+			<a class="btn text back" href="../"><span class="icon">arrow_back</span>В игру</a>
+			<h1>Конструктор карт</h1>
+			<p class="lead">Выбери место, и браузер сам соберёт карту для Skystreet из OpenStreetMap: дома, дороги, деревья и рельеф.</p>
+		</header>
+
+		<section class="section">
+			<div class="section-head"><span class="icon">search</span><div><h2>Место</h2><p>Найди город или передвинь карту: квадрат всегда в её центре</p></div></div>
+			<form class="search" id="search-form">
+				<span class="icon">search</span>
+				<input id="search" type="search" placeholder="Город, улица или адрес" autocomplete="off" />
+				<button class="btn filled" id="search-go" type="submit">Найти</button>
+			</form>
+			<div class="map-list" id="search-results"></div>
+		</section>
+
+		<section class="section">
+			<div class="section-head"><span class="icon">crop_free</span><div><h2>Размер</h2><p id="size-note"></p></div></div>
+			<label class="slider"><span class="row">Сторона квадрата<span class="value" id="size-value"></span></span><input type="range" id="size" min="6" max="40" step="2" value="16" /></label>
+		</section>
+
+		<section class="section">
+			<div class="section-head"><span class="icon">flag</span><div><h2>Старт</h2><p id="spawn-note"></p></div></div>
+			<div class="add-row">
+				<button class="btn tonal" id="spawn-pick" type="button"><span class="icon">my_location</span><span class="label">Выбрать на карте</span></button>
+				<button class="btn text" id="spawn-reset" type="button" hidden>Вернуть в центр</button>
+			</div>
+		</section>
+
+		<section class="section">
+			<div class="section-head"><span class="icon">map</span><div><h2>Название</h2><p>Так карта будет называться в игре</p></div></div>
+			<label class="search"><span class="icon">location_city</span><input id="title" type="text" placeholder="Мой район" maxlength="60" autocomplete="off" /></label>
+		</section>
+
+		<section class="section">
+			<button class="btn filled l grow" id="build" type="button"><span class="icon">build</span><span class="label">Собрать карту</span></button>
+			<p id="status" class="status" role="status" hidden></p>
+			<div class="add-row">
+				<button class="btn filled m" id="resume" type="button" hidden><span class="icon">restart_alt</span><span class="label" id="resume-label">Продолжить</span></button>
+				<button class="btn tonal m" id="stop" type="button" hidden><span class="icon">close</span><span class="label">Остановить</span></button>
+			</div>
+			<div class="result" id="result" hidden>
+				<p class="result-head"><span class="icon filled">check_circle</span>Карта готова</p>
+				<p id="result-note"></p>
+				<div class="hero-actions">
+					<a class="btn filled m" id="open"><span class="icon">play_arrow</span><span class="label">Открыть в игре</span></a>
+					<button class="btn tonal m" id="download" type="button"><span class="icon">download</span><span class="label">Скачать файл</span></button>
+				</div>
+			</div>
+			<details class="expander" id="log-box" hidden>
+				<summary><span class="icon">info</span>Подробности сборки</summary>
+				<div class="body"><pre id="log"></pre></div>
+			</details>
+		</section>
+
+		<p class="credits">Дома, дороги и деревья: © участники OpenStreetMap (ODbL). Рельеф: Terrain Tiles (Mapzen, AWS). Спутник в игре: Esri. Подложка этой страницы: © OpenStreetMap.</p>
+	</aside>
+
+	<script type="module" src="../src/mapmaker/main.ts"></script>
+</body>
+</html>

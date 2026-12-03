@@ -10,7 +10,7 @@ const DIST = path.resolve( 'dist' );
 fs.rmSync( DIST, { recursive: true, force: true } );
 
 const result = await Bun.build( {
-	entrypoints: [ './index.html' ],
+	entrypoints: [ './index.html', './mapmaker/index.html' ],
 	outdir: DIST,
 	target: 'browser',
 	minify: true,

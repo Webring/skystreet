@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import index from '../index.html';
 import models from '../tools/models.html';
+import mapmaker from '../mapmaker/index.html';
 import { devCertificate, lanAddresses } from './lib/cert.ts';
 import { readPackage } from './lib/flymap.ts';
 
@@ -66,7 +67,7 @@ const common = { port, hostname: '0.0.0.0', tls: await devCertificate(), fetch: 
 const server = preview
 	? Bun.serve( { ...common, routes: { ...mapRoutes, '/*': { dir: DIST } } } )
 	// console: логи из браузера (и из шлема) печатаются здесь же
-	: Bun.serve( { ...common, development: { hmr: true, console: true }, routes: { '/': index, '/tools/models.html': models, ...mapRoutes } } );
+	: Bun.serve( { ...common, development: { hmr: true, console: true }, routes: { '/': index, '/mapmaker/': mapmaker, '/mapmaker': Response.redirect( '/mapmaker/', 301 ), '/tools/models.html': models, ...mapRoutes } } );
 
 console.log( `${preview ? 'Сборка из dist/' : 'Skystreet'}: ${server.url.href.replace( '0.0.0.0', 'localhost' )}` );
 for ( const ip of lanAddresses() ) console.log( `  в шлеме: https://${ip}:${port}` );

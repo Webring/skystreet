@@ -30,7 +30,7 @@ A car, a stick-shift car, a flying car, a helicopter, a plane and a UFO. Call on
 
 The test city is built in. Any real place can be added as a `.flymap` file with buildings, roads, terrain and satellite imagery inside. Add a map on the start page from a file or a link, and it stays in the headset.
 
-A map of your own neighborhood takes one command: [how to make a map](docs/flymap.md).
+You can build a map of any place right in the browser with the [map maker](https://webring.github.io/skystreet/mapmaker/): pick the place, and the map shows up in the game. The command line works too: [how to make a map](docs/flymap.md).
 
 ## Run it yourself
 
@@ -47,4 +47,4 @@ Open `https://<your computer's IP>:5173` in the Quest browser on the same Wi-Fi.
 
 Skystreet is free for noncommercial use: play it, share it, change it. It's licensed under [PolyForm Noncommercial 1.0.0](LICENSE.md). For commercial use, ask the author.
 
-Other parts keep their own licenses: Three.js and three-mesh-bvh (MIT), the Roboto Flex font (OFL 1.1) and Material Symbols icons (Apache 2.0, [details](src/fonts/LICENSES.md)). Map data © OpenStreetMap contributors (ODbL). Satellite imagery belongs to its providers.
+Other parts keep their own licenses: Three.js and three-mesh-bvh (MIT), Leaflet (BSD-2-Clause), the Roboto Flex font (OFL 1.1) and Material Symbols icons (Apache 2.0, [details](src/fonts/LICENSES.md)). Map data © OpenStreetMap contributors (ODbL). Satellite imagery belongs to its providers.

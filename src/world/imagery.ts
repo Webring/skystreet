@@ -6,10 +6,7 @@ import type { Frame, Rect } from './flymap/format.ts';
 // Тайлы склеиваются на canvas ровно по квадрату карты (или его куску — для детализации у камеры).
 // Тайлы из сети (Esri) не сохраняются на диск — так требуют условия Esri.
 
-export const ESRI = {
-	url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-	attribution: 'Спутник: Esri, Maxar, Earthstar Geographics',
-};
+export { ESRI } from './flymap/remote.ts';
 
 const fill = ( t: string, z: number, x: number, y: number ) => t.replace( '{z}', `${z}` ).replace( '{x}', `${x}` ).replace( '{y}', `${y}` );
 
