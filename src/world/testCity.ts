@@ -155,6 +155,15 @@ export function createTestCity( { anisotropy = 8 } = {} ): GameWorld {
 		grass,
 		trees: treeSet,
 		runways,
+		dispose() {
+
+			grass.dispose();
+			treeSet.dispose();
+			for ( const m of collision.meshes ) m.geometry.dispose();
+			collision.meshes.clear();
+			buildingCollision?.geometry.dispose();
+
+		},
 		...createWorldEditors( {
 			group,
 			collision,

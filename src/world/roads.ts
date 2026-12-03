@@ -9,7 +9,8 @@ import { attachCraterCutout, type CraterUniforms } from './crater.ts';
 // Ленты рисуются без записи глубины поверх земли (polygonOffset), порядок — от дорожек к магистралям,
 // поэтому на перекрёстках ничего не мерцает.
 
-const STEP = 7; // м — шаг разбиения, чтобы лента повторяла рельеф (ячейка рельефа ~22 м)
+const STEP_NEAR = 7; // м — шаг разбиения, чтобы лента повторяла рельеф (ячейка рельефа ~22 м)
+const STEP_MID = 20;
 const KIND_COLOR = [ 0x4b4e53, 0x55585c, 0x5f6164, 0x9c978d, 0x7e7c78 ];
 const KIND_DY = [ 0.1, 0.09, 0.08, 0.06, 0.095 ];
 const DRAW_ORDER = [ 3, 2, 1, 4, 0 ]; // дорожки → проезды → улицы → трамвай → магистрали
@@ -151,7 +152,7 @@ function normals( pts: XZ[] ) {
 
 }
 
-function ribbon( B: Builder, pts: XZ[], w: number, dy: number, color: number, hf: HeightField, { extend = 0, uScale = 0.25, vScale = 0.25 } = {} ) {
+function ribbon( B: Builder, pts: XZ[], w: number, dy: number, color: number, hf: HeightField, { extend = 0, uScale = 0.25, vScale = 0.25, step = STEP_NEAR } = {} ) {
 
 	if ( pts.length < 2 ) return;
 	pts = pts.map( ( p ): XZ => [ p[ 0 ], p[ 1 ] ] );
@@ -168,7 +169,7 @@ function ribbon( B: Builder, pts: XZ[], w: number, dy: number, color: number, hf
 
 	}
 
-	const P = resample( pts, STEP );
+	const P = resample( pts, step );
 	const N = normals( P );
 	const c = new THREE.Color( color );
 	const base = B.count;
@@ -294,107 +295,24 @@ function roadSegmentIndex( roads: WorldRoad[] ) {
 
 }
 
-export function buildRoads( data: { roads?: WorldRoad[]; junctions?: number[]; crossings?: number[] }, hf: HeightField, { anisotropy = 8, craters }: { anisotropy?: number; craters?: CraterUniforms } = {} ) {
+export interface RoadMaterials {
+	pavers: THREE.MeshLambertMaterial;
+	asphalt: THREE.MeshLambertMaterial;
+	rails: THREE.MeshLambertMaterial;
+	marks: THREE.MeshLambertMaterial;
+	dispose(): void;
+}
 
-	const group = new THREE.Group();
-	group.name = 'roads';
-	const roads = data.roads || [];
-	if ( ! roads.length ) return { group, count: 0 };
+export function createRoadMaterials( anisotropy = 8, craters?: CraterUniforms ): RoadMaterials {
 
-	const asphalt = new Builder(), pavers = new Builder(), marks = new Builder(), rails = new Builder();
-	for ( const k of DRAW_ORDER ) for ( const r of roads ) {
-
-		if ( r.k !== k ) continue;
-		const pts: XZ[] = [];
-		for ( let i = 0; i < r.p.length; i += 2 ) pts.push( [ r.p[ i ], r.p[ i + 1 ] ] );
-		const B = k === 3 ? pavers : asphalt;
-		ribbon( B, pts, r.w, KIND_DY[ k ], KIND_COLOR[ k ], hf, { extend: Math.min( r.w * 0.5, 3 ) } );
-		if ( k === 4 ) {
-
-			const P = resample( pts, STEP ), N = normals( P );
-			for ( const off of [ - 0.762, 0.762 ] ) markLine( rails, P, N, off, 0.08, 0.12, hf, () => true );
-
-		}
-
-	}
-
-	// Разметка на магистралях
-	const nearJ = junctionIndex( data.junctions || [] );
-	const onOther = roadSegmentIndex( roads );
-	roads.forEach( ( r, ri ) => {
-
-		if ( r.k !== 0 || ! r.m ) return;
-		const pts: XZ[] = [];
-		for ( let i = 0; i < r.p.length; i += 2 ) pts.push( [ r.p[ i ], r.p[ i + 1 ] ] );
-		const P = resample( pts, 1 ), N = normals( P ); // мелкий шаг — для штрихов
-		const P3 = resample( pts, 3 ), N3 = normals( P3 ); // крупный — для сплошных линий
-		const clear = r.w * 0.6 + 3;
-		const solid = ( s: number, x: number, z: number ) => ! nearJ( x, z, clear ) && ! onOther( x, z, ri );
-		const dashed = ( s: number, x: number, z: number ) => s % 9 < 3 && solid( s, x, z );
-		const edge = r.w / 2 - 0.35;
-		markLine( marks, P3, N3, edge, 0.12, 0.13, hf, solid );
-		markLine( marks, P3, N3, - edge, 0.12, 0.13, hf, solid );
-		if ( r.m === 1 ) markLine( marks, P, N, 0, 0.14, 0.13, hf, dashed );
-		else if ( r.m === 2 ) {
-
-			markLine( marks, P3, N3, 0.12, 0.12, 0.13, hf, solid );
-			markLine( marks, P3, N3, - 0.12, 0.12, 0.13, hf, solid );
-
-		} else if ( r.m === 3 ) {
-
-			const lanes = Math.max( 2, r.l );
-			for ( let k = 1; k < lanes; k ++ ) markLine( marks, P, N, - r.w / 2 + ( r.w * k ) / lanes, 0.12, 0.13, hf, dashed );
-
-		}
-
-	} );
-
-	// «Зебры»: полосы вдоль движения поперёк всей дороги
-	const cr = data.crossings || [];
-	const placed = new Map<string, number[][]>(); // центры уже нарисованных полос: соседние «зебры» не рисуем друг на друге
-	const STRIPE_GAP = 1.6;
-	for ( let i = 0; i < cr.length; i += 4 ) {
-
-		const [ x, z, a, w ] = [ cr[ i ], cr[ i + 1 ], cr[ i + 2 ], cr[ i + 3 ] ];
-		const dx = Math.cos( a ), dz = Math.sin( a ), nx = - dz, nz = dx;
-		const n = Math.max( 2, Math.floor( ( w - 0.6 ) / 1.0 ) );
-		for ( let k = 0; k < n; k ++ ) {
-
-			const off = - ( n - 1 ) / 2 + k;
-			const cx = x + nx * off, cz = z + nz * off;
-			const gx = Math.floor( cx / STRIPE_GAP ), gz = Math.floor( cz / STRIPE_GAP );
-			let busy = false;
-			for ( let u = - 1; u <= 1 && ! busy; u ++ ) for ( let v = - 1; v <= 1 && ! busy; v ++ ) {
-
-				busy = ( placed.get( `${gx + u},${gz + v}` ) ?? [] ).some( ( p ) => p[ 2 ] !== i && Math.hypot( p[ 0 ] - cx, p[ 1 ] - cz ) < STRIPE_GAP );
-
-			}
-
-			if ( busy ) continue;
-			const cell = `${gx},${gz}`;
-			if ( ! placed.has( cell ) ) placed.set( cell, [] );
-			placed.get( cell )!.push( [ cx, cz, i ] );
-			ribbon( marks, [ [ cx - dx * 1.5, cz - dz * 1.5 ], [ cx + dx * 1.5, cz + dz * 1.5 ] ], 0.5, 0.135, 0xffffff, hf, { uScale: 0, vScale: 0 } );
-
-		}
-
-	}
-
-	const overlay = ( mat: THREE.MeshLambertMaterial, order: number, units: number ) => {
+	const init = ( mat: THREE.MeshLambertMaterial ) => {
 
 		mat.depthWrite = false;
 		mat.polygonOffset = true;
 		mat.polygonOffsetFactor = - 2;
-		mat.polygonOffsetUnits = units;
+		mat.userData.shared = true;
 		if ( craters ) attachCraterCutout( mat, craters );
-		return ( geo: THREE.BufferGeometry ) => {
-
-			const m = new THREE.Mesh( geo, mat );
-			m.renderOrder = order;
-			m.frustumCulled = false;
-			return m;
-
-		};
+		return mat;
 
 	};
 
@@ -402,10 +320,177 @@ export function buildRoads( data: { roads?: WorldRoad[]; junctions?: number[]; c
 	aTex.anisotropy = anisotropy;
 	const pTex = noiseTexture( 236, 22, 256, 4 );
 	pTex.anisotropy = anisotropy;
-	group.add( overlay( new THREE.MeshLambertMaterial( { map: pTex, vertexColors: true } ), 1, - 4 )( pavers.geometry() ) );
-	group.add( overlay( new THREE.MeshLambertMaterial( { map: aTex, vertexColors: true } ), 2, - 6 )( asphalt.geometry() ) );
-	if ( rails.count ) group.add( overlay( new THREE.MeshLambertMaterial( { color: 0x4a4b4f } ), 3, - 8 )( rails.geometry() ) );
-	if ( marks.count ) group.add( overlay( new THREE.MeshLambertMaterial( { color: 0xe9e9e4 } ), 3, - 8 )( marks.geometry() ) );
+	const pavers = init( new THREE.MeshLambertMaterial( { map: pTex, vertexColors: true } ) );
+	pavers.polygonOffsetUnits = - 4;
+	const asphalt = init( new THREE.MeshLambertMaterial( { map: aTex, vertexColors: true } ) );
+	asphalt.polygonOffsetUnits = - 6;
+	const rails = init( new THREE.MeshLambertMaterial( { color: 0x4a4b4f } ) );
+	rails.polygonOffsetUnits = - 8;
+	const marks = init( new THREE.MeshLambertMaterial( { color: 0xe9e9e4 } ) );
+	marks.polygonOffsetUnits = - 8;
+
+	return {
+		pavers,
+		asphalt,
+		rails,
+		marks,
+		dispose() {
+
+			aTex.dispose();
+			pTex.dispose();
+			pavers.dispose();
+			asphalt.dispose();
+			rails.dispose();
+			marks.dispose();
+
+		},
+	};
+
+}
+
+export interface RoadChunkItem {
+	road: WorldRoad;
+	id: number;
+}
+
+export type NearJunctionFn = ( x: number, z: number, r: number ) => boolean;
+export type OnOtherRoadFn = ( x: number, z: number, self: number ) => boolean;
+
+export function buildRoadChunk(
+	items: RoadChunkItem[],
+	crossings: number[],
+	nearJ: NearJunctionFn,
+	onOther: OnOtherRoadFn,
+	hf: HeightField,
+	mats: RoadMaterials,
+	near: boolean,
+): THREE.Mesh[] {
+
+	const step = near ? STEP_NEAR : STEP_MID;
+	const asphalt = new Builder(), pavers = new Builder(), marks = new Builder(), rails = new Builder();
+
+	for ( const k of DRAW_ORDER ) {
+
+		if ( ! near && k !== 0 && k !== 1 && k !== 4 ) continue;
+		for ( const item of items ) {
+
+			const r = item.road;
+			if ( r.k !== k ) continue;
+			const pts: XZ[] = [];
+			for ( let i = 0; i < r.p.length; i += 2 ) pts.push( [ r.p[ i ], r.p[ i + 1 ] ] );
+			const B = k === 3 ? pavers : asphalt;
+			ribbon( B, pts, r.w, KIND_DY[ k ], KIND_COLOR[ k ], hf, { extend: Math.min( r.w * 0.5, 3 ), step } );
+			if ( near && k === 4 ) {
+
+				const P = resample( pts, STEP_NEAR ), N = normals( P );
+				for ( const off of [ - 0.762, 0.762 ] ) markLine( rails, P, N, off, 0.08, 0.12, hf, () => true );
+
+			}
+
+		}
+
+	}
+
+	if ( near ) {
+
+		for ( const item of items ) {
+
+			const r = item.road;
+			if ( r.k !== 0 || ! r.m ) continue;
+			const pts: XZ[] = [];
+			for ( let i = 0; i < r.p.length; i += 2 ) pts.push( [ r.p[ i ], r.p[ i + 1 ] ] );
+			const P = resample( pts, 1 ), N = normals( P );
+			const P3 = resample( pts, 3 ), N3 = normals( P3 );
+			const clear = r.w * 0.6 + 3;
+			const solid = ( s: number, x: number, z: number ) => ! nearJ( x, z, clear ) && ! onOther( x, z, item.id );
+			const dashed = ( s: number, x: number, z: number ) => s % 9 < 3 && solid( s, x, z );
+			const edge = r.w / 2 - 0.35;
+			markLine( marks, P3, N3, edge, 0.12, 0.13, hf, solid );
+			markLine( marks, P3, N3, - edge, 0.12, 0.13, hf, solid );
+			if ( r.m === 1 ) markLine( marks, P, N, 0, 0.14, 0.13, hf, dashed );
+			else if ( r.m === 2 ) {
+
+				markLine( marks, P3, N3, 0.12, 0.12, 0.13, hf, solid );
+				markLine( marks, P3, N3, - 0.12, 0.12, 0.13, hf, solid );
+
+			} else if ( r.m === 3 ) {
+
+				const lanes = Math.max( 2, r.l );
+				for ( let k = 1; k < lanes; k ++ ) markLine( marks, P, N, - r.w / 2 + ( r.w * k ) / lanes, 0.12, 0.13, hf, dashed );
+
+			}
+
+		}
+
+		const placed = new Map<string, number[][]>();
+		const STRIPE_GAP = 1.6;
+		for ( let i = 0; i < crossings.length; i += 4 ) {
+
+			const [ x, z, a, w ] = [ crossings[ i ], crossings[ i + 1 ], crossings[ i + 2 ], crossings[ i + 3 ] ];
+			const dx = Math.cos( a ), dz = Math.sin( a ), nx = - dz, nz = dx;
+			const n = Math.max( 2, Math.floor( ( w - 0.6 ) / 1.0 ) );
+			for ( let k = 0; k < n; k ++ ) {
+
+				const off = - ( n - 1 ) / 2 + k;
+				const cx = x + nx * off, cz = z + nz * off;
+				const gx = Math.floor( cx / STRIPE_GAP ), gz = Math.floor( cz / STRIPE_GAP );
+				let busy = false;
+				for ( let u = - 1; u <= 1 && ! busy; u ++ ) for ( let v = - 1; v <= 1 && ! busy; v ++ ) {
+
+					busy = ( placed.get( `${gx + u},${gz + v}` ) ?? [] ).some( ( p ) => p[ 2 ] !== i && Math.hypot( p[ 0 ] - cx, p[ 1 ] - cz ) < STRIPE_GAP );
+
+				}
+
+				if ( busy ) continue;
+				const cell = `${gx},${gz}`;
+				if ( ! placed.has( cell ) ) placed.set( cell, [] );
+				placed.get( cell )!.push( [ cx, cz, i ] );
+				ribbon( marks, [ [ cx - dx * 1.5, cz - dz * 1.5 ], [ cx + dx * 1.5, cz + dz * 1.5 ] ], 0.5, 0.135, 0xffffff, hf, { uScale: 0, vScale: 0 } );
+
+			}
+
+		}
+
+	}
+
+	const meshes: THREE.Mesh[] = [];
+	const emit = ( B: Builder, mat: THREE.MeshLambertMaterial, order: number ) => {
+
+		if ( ! B.count ) return;
+		const m = new THREE.Mesh( B.geometry(), mat );
+		m.renderOrder = order;
+		m.frustumCulled = true;
+		meshes.push( m );
+
+	};
+
+	emit( pavers, mats.pavers, 1 );
+	emit( asphalt, mats.asphalt, 2 );
+	emit( rails, mats.rails, 3 );
+	emit( marks, mats.marks, 3 );
+	return meshes;
+
+}
+
+export function buildRoads( data: { roads?: WorldRoad[]; junctions?: number[]; crossings?: number[] }, hf: HeightField, { anisotropy = 8, craters }: { anisotropy?: number; craters?: CraterUniforms } = {} ) {
+
+	const group = new THREE.Group();
+	group.name = 'roads';
+	const roads = data.roads || [];
+	if ( ! roads.length ) return { group, count: 0 };
+
+	const mats = createRoadMaterials( anisotropy, craters );
+	const items = roads.map( ( road, id ) => ( { road, id } ) );
+	const nearJ = junctionIndex( data.junctions || [] );
+	const onOther = roadSegmentIndex( roads );
+	const meshes = buildRoadChunk( items, data.crossings || [], nearJ, onOther, hf, mats, true );
+	for ( const m of meshes ) {
+
+		m.frustumCulled = false;
+		group.add( m );
+
+	}
+
 	return { group, count: roads.length };
 
 }

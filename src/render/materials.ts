@@ -8,18 +8,48 @@ export function getBuildingMaterials( anisotropy = 4 ) {
 
 	if ( cache ) return cache;
 	cache = {
-		walls: Array.from( { length: STYLE_COUNT }, ( _, s ) => new THREE.MeshLambertMaterial( { map: makeFacadeTexture( s, anisotropy ), vertexColors: true } ) ),
-		roof: new THREE.MeshLambertMaterial( { map: makeRoofTexture( anisotropy ), vertexColors: true } ),
+		walls: Array.from( { length: STYLE_COUNT }, ( _, s ) => {
+
+			const m = new THREE.MeshLambertMaterial( { map: makeFacadeTexture( s, anisotropy ), vertexColors: true } );
+			m.userData.shared = true;
+			return m;
+
+		} ),
+		roof: ( () => {
+
+			const m = new THREE.MeshLambertMaterial( { map: makeRoofTexture( anisotropy ), vertexColors: true } );
+			m.userData.shared = true;
+			return m;
+
+		} )(),
 	};
 	return cache;
 
 }
 
+let farMat: THREE.MeshLambertMaterial | null = null;
+
+export function getFarBuildingMaterial() {
+
+	if ( farMat ) return farMat;
+	farMat = new THREE.MeshLambertMaterial( { vertexColors: true } );
+	farMat.userData.shared = true;
+	return farMat;
+
+}
+
 export function buildingMeshes( geo: BuildingGeometry, anisotropy?: number ) {
 
-	const mats = getBuildingMaterials( anisotropy );
 	const group = new THREE.Group();
 	group.name = 'buildings';
+	if ( geo.merged ) {
+
+		group.add( new THREE.Mesh( geo.merged, getFarBuildingMaterial() ) );
+		return group;
+
+	}
+
+	const mats = getBuildingMaterials( anisotropy );
 	geo.walls.forEach( ( g, s ) => {
 
 		if ( g ) group.add( new THREE.Mesh( g, mats.walls[ s ] ) );

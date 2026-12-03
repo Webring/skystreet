@@ -5,6 +5,7 @@ import { CollisionWorld } from '../src/physics/collision.ts';
 import { HeightField } from '../src/physics/heightfield.ts';
 import { CarPhysics, ManualCarPhysics, HeliPhysics, UfoPhysics, type VehicleControls } from '../src/vehicles/physics.ts';
 import { WheelControl, ShifterControl } from '../src/vehicles/controls.ts';
+import { VehicleManager } from '../src/vehicles/manager.ts';
 
 const DT = 1 / 72;
 
@@ -377,5 +378,22 @@ test( 'Автомат: передачи переключаются сами, о�
 	assert.deepEqual( [ ...gears ].sort(), [ 1, 2, 3, 4, 5 ] );
 	run( world, car, { brake: 1 }, 6 );
 	assert.equal( car.gear, - 1, 'держишь тормоз - задний ход' );
+
+} );
+
+test( 'VehicleManager.findRunway ограничивается загруженным радиусом коллизии loadedRadius', () => {
+
+	const world = bigWorld();
+	world.loadedRadius = 400;
+	const mgr = new VehicleManager( new THREE.Group(), world, undefined, [
+		{ x: 0, z: 300, dx: 0, dz: 1 }, // далеко (d=300 >= 400 - 230) — выходит за loadedRadius
+		{ x: 0, z: 50, dx: 0, dz: 1 },  // близко (d=50), доступная длина до границы 400 - 50 = 350 м
+	] );
+	const feet = new THREE.Vector3( 0, 0, 0 );
+	const rw = mgr.findRunway( feet, 230 );
+	assert.ok( rw );
+	assert.equal( rw.z, 50 );
+	assert.ok( rw.len <= 350.01, `длина луча ограничена loadedRadius - d = 350: len=${rw.len}` );
+	assert.equal( mgr.findRunway( feet, 360 ), null, 'не выбирает полосу длиннее загруженной зоны' );
 
 } );

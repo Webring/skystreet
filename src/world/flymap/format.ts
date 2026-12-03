@@ -159,7 +159,7 @@ export function validateManifest( m: any, files: Set<string> | null = null ) {
 	if ( m.frame !== undefined && m.frame !== 'mercator-local' ) errors.push( `frame "${m.frame}" не поддерживается (только mercator-local)` );
 	const b = m.bounds || {};
 	need( num( b.minX ) && num( b.minZ ) && num( b.size ) && b.size > 0, 'bounds — { minX, minZ, size } в метрах' );
-	if ( num( b.size ) && b.size > 20000 ) warnings.push( `карта ${Math.round( b.size / 1000 )} км — больше 20 км может тормозить` );
+	if ( num( b.size ) && b.size > 50000 ) warnings.push( `карта ${Math.round( b.size / 1000 )} км — больше 50 км может тормозить` );
 	need( m.world && str( m.world.path ), 'world.path — файл с векторными слоями' );
 	if ( m.world?.encoding !== undefined && m.world.encoding !== 'json' && m.world.encoding !== 'bin' ) errors.push( 'world.encoding — только "json" или "bin"' );
 	if ( m.terrain !== undefined ) {

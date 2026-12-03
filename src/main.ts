@@ -139,7 +139,7 @@ const settings: {
 	seat: Record<string, number> & { fwd: number; up: number };
 	web: Record<string, number> & { range: number; len: number };
 } = {
-	layers: { roads: true, lawns: true, grass: true, fences: true, trees: true, imagery: true },
+	layers: { roads: true, lawns: true, grass: true, fences: true, trees: true, imagery: true, nearDetail: true },
 	vol: { master: 0.8, sfx: 1, wind: 1, engine: 1 },
 	areas: JSON.parse( JSON.stringify( AREA_DEFAULTS ) ),
 	seat: { fwd: 0, up: 0 }, // м: сдвиг глаз в кресле (вперёд — ближе к ручкам)
@@ -393,10 +393,12 @@ function disposeWorld() {
 	world.dispose?.();
 	world.group.traverse( ( o ) => {
 
-		( o as THREE.Mesh ).geometry?.dispose();
+		const geo = ( o as THREE.Mesh ).geometry;
+		if ( geo && ! geo.userData?.shared ) geo.dispose();
 		const mats = Array.isArray( ( o as THREE.Mesh ).material ) ? ( o as THREE.Mesh ).material as THREE.Material[] : ( o as THREE.Mesh ).material ? [ ( o as THREE.Mesh ).material as THREE.Material ] : [];
 		for ( const m of mats ) {
 
+			if ( m.userData?.shared ) continue;
 			for ( const v of Object.values( m ) ) if ( v && v.isTexture ) v.dispose();
 			m.dispose();
 
@@ -443,6 +445,7 @@ async function loadWorld() {
 			world = await createPackageWorld( pkg, {
 				anisotropy,
 				imageryMaxSize: params.get( 'q' ) === 'low' ? 2048 : 4096,
+				nearDetail: settings.layers.nearDetail,
 				onProgress: ( t ) => setStatus( t ),
 			} );
 

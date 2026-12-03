@@ -53,17 +53,21 @@ export class VehicleManager {
 	findRunway( feet: THREE.Vector3, need = 230 ) {
 
 		if ( ! this.runways.length ) return null;
+		const loadedR = this.world.loadedRadius;
+		const maxDist = loadedR !== undefined ? Math.min( 900, Math.max( 0, loadedR - need ) ) : 900;
 		const near = this.runways
 			.map( ( r ) => ( { r, d: Math.hypot( r.x - feet.x, r.z - feet.z ) } ) )
-			.filter( ( q ) => q.d < 900 )
+			.filter( ( q ) => q.d < maxDist )
 			.sort( ( a, b ) => a.d - b.d )
 			.slice( 0, 160 );
 		let best: ( Runway & { len: number; score: number } ) | null = null;
 		for ( const { r, d } of near ) {
 
 			// сзади тоже немного места — чтобы хвост не в стене
-			if ( this.clearLength( r.x, r.z, - r.dx, - r.dz, 10 ) < 8 ) continue;
-			const len = this.clearLength( r.x, r.z, r.dx, r.dz );
+			const backMax = loadedR !== undefined ? Math.min( 10, Math.max( 0, loadedR - d ) ) : 10;
+			if ( backMax < 8 || this.clearLength( r.x, r.z, - r.dx, - r.dz, backMax ) < 8 ) continue;
+			const rayMax = loadedR !== undefined ? Math.min( 450, Math.max( 0, loadedR - d ) ) : 450;
+			const len = this.clearLength( r.x, r.z, r.dx, r.dz, rayMax );
 			if ( len < need ) continue;
 			const score = Math.min( len, 450 ) - d * 0.35;
 			if ( ! best || score > best.score ) best = { ...r, len, score };

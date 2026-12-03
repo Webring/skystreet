@@ -312,7 +312,7 @@ export async function buildMap( params: BuildParams, io: BuildIO ): Promise<Buil
 	const [ maxX, maxZ ] = toLocal( latMin, lonMax );
 	const SIZE = maxX - minX;
 	let TERRAIN_RES = 129;
-	while ( SIZE / ( TERRAIN_RES - 1 ) > 25 && TERRAIN_RES < 513 ) TERRAIN_RES = TERRAIN_RES * 2 - 1;
+	while ( SIZE / ( TERRAIN_RES - 1 ) > 25 && TERRAIN_RES < 1025 ) TERRAIN_RES = TERRAIN_RES * 2 - 1;
 	const OSM_BOX = BBOX ?? [ latMin, lonMin, latMax, lonMax ];
 	if ( OSM_BOX[ 0 ] < latMin || OSM_BOX[ 1 ] < lonMin || OSM_BOX[ 2 ] > latMax || OSM_BOX[ 3 ] > lonMax ) throw new Error( `--bbox ${OSM_BOX.join( ',' )} не влез в квадрат ${latMin},${lonMin} – ${latMax},${lonMax}` );
 	const [ boxMinX, boxMinZ ] = toLocal( OSM_BOX[ 2 ], OSM_BOX[ 1 ] );
@@ -385,6 +385,7 @@ export async function buildMap( params: BuildParams, io: BuildIO ): Promise<Buil
 	}
 
 	const OVERPASS = [ 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter' ];
+	let overpassOrder = OVERPASS.slice();
 	const OVERPASS_PIECE_M = 2000;
 
 	function overpassQuery( s: number, w: number, n: number, e: number ) {
@@ -411,7 +412,7 @@ export async function buildMap( params: BuildParams, io: BuildIO ): Promise<Buil
 	async function overpassFetch( query: string ) {
 
 		const fails: string[] = [];
-		for ( const url of OVERPASS ) {
+		for ( const url of overpassOrder.slice() ) {
 
 			try {
 
@@ -420,6 +421,8 @@ export async function buildMap( params: BuildParams, io: BuildIO ): Promise<Buil
 				if ( text.trimStart().startsWith( '<' ) ) throw new Error( `ответил не данными, а страницей: ${text.replace( /<[^>]+>/g, ' ' ).replace( /\s+/g, ' ' ).trim().slice( 0, 160 )}` );
 				const json = JSON.parse( text ) as { elements: OsmElement[]; remark?: string };
 				if ( json.remark ) throw new Error( `отдал не целиком: ${json.remark}` );
+				// Запоминаем рабочее зеркало первым, чтобы не тратить время на упавшие серверы
+				if ( overpassOrder[ 0 ] !== url ) overpassOrder = [ url, ...overpassOrder.filter( ( u ) => u !== url ) ];
 				return { text, json };
 
 			} catch ( err ) {
@@ -668,7 +671,44 @@ export async function buildMap( params: BuildParams, io: BuildIO ): Promise<Buil
 	const isBuilding = ( t: Tags ) => ( t.building && t.building !== 'no' ) || ( t[ 'building:part' ] && t[ 'building:part' ] !== 'no' );
 	const bPolys = polys.filter( ( p ) => isBuilding( p.tags ) );
 	const parts = bPolys.filter( ( p ) => p.tags[ 'building:part' ] && p.tags[ 'building:part' ] !== 'no' );
-	const partCentroids = parts.map( ( p ) => centroid( p.outer ) );
+	const PART_CELL = 50;
+	const partGrid = new Map<string, XZ[]>();
+	for ( const p of parts ) {
+
+		const c = centroid( p.outer );
+		const k = `${Math.floor( c[ 0 ] / PART_CELL )},${Math.floor( c[ 1 ] / PART_CELL )}`;
+		let list = partGrid.get( k );
+		if ( ! list ) partGrid.set( k, list = [] );
+		list.push( c );
+
+	}
+
+	const hasPartInside = ( p: Poly ) => {
+
+		if ( ! parts.length ) return false;
+		let x0 = Infinity, x1 = - Infinity, z0 = Infinity, z1 = - Infinity;
+		for ( const [ x, z ] of p.outer ) {
+
+			if ( x < x0 ) x0 = x;
+			if ( x > x1 ) x1 = x;
+			if ( z < z0 ) z0 = z;
+			if ( z > z1 ) z1 = z;
+
+		}
+
+		const gx0 = Math.floor( x0 / PART_CELL ), gx1 = Math.floor( x1 / PART_CELL );
+		const gz0 = Math.floor( z0 / PART_CELL ), gz1 = Math.floor( z1 / PART_CELL );
+		for ( let gx = gx0; gx <= gx1; gx ++ ) for ( let gz = gz0; gz <= gz1; gz ++ ) {
+
+			const list = partGrid.get( `${gx},${gz}` );
+			if ( ! list ) continue;
+			for ( const c of list ) if ( pointInPoly( c[ 0 ], c[ 1 ], p ) ) return true;
+
+		}
+
+		return false;
+
+	};
 
 	// Подпись здания: имя или «оператор, адрес» (у многих корпусов в OSM нет имён, но есть operator и адрес)
 	const displayName = ( t: Tags ) => {
@@ -696,7 +736,7 @@ export async function buildMap( params: BuildParams, io: BuildIO ): Promise<Buil
 
 		const t = p.tags;
 		const isPart = !! ( t[ 'building:part' ] && t[ 'building:part' ] !== 'no' );
-		if ( ! isPart && partCentroids.some( ( c ) => pointInPoly( c[ 0 ], c[ 1 ], p ) ) ) {
+		if ( ! isPart && hasPartInside( p ) ) {
 
 			skippedOutlines ++;
 			continue; // контур, у которого есть части — рисуем части
@@ -903,11 +943,30 @@ export async function buildMap( params: BuildParams, io: BuildIO ): Promise<Buil
 	// «Зебры»: по одной на узел; если две почти в одном месте — оставляем более широкую
 	const crossings: number[] = [];
 	const cList = [ ...crossingByNode.values() ].sort( ( a, b ) => b.w - a.w );
-	const kept: typeof cList = [];
+	const CROSS_CELL = 24;
+	const cGrid = new Map<string, typeof cList>();
 	for ( const c of cList ) {
 
-		if ( kept.some( ( k ) => Math.hypot( k.x - c.x, k.z - c.z ) < Math.max( 4, ( k.w + c.w ) * 0.25 ) ) ) continue;
-		kept.push( c );
+		const gx = Math.floor( c.x / CROSS_CELL ), gz = Math.floor( c.z / CROSS_CELL );
+		let clash = false;
+		for ( let dx = - 1; dx <= 1 && ! clash; dx ++ ) for ( let dz = - 1; dz <= 1 && ! clash; dz ++ ) {
+
+			const list = cGrid.get( `${gx + dx},${gz + dz}` );
+			if ( ! list ) continue;
+			for ( const k of list ) if ( Math.hypot( k.x - c.x, k.z - c.z ) < Math.max( 4, ( k.w + c.w ) * 0.25 ) ) {
+
+				clash = true;
+				break;
+
+			}
+
+		}
+
+		if ( clash ) continue;
+		const ck = `${gx},${gz}`;
+		let arr = cGrid.get( ck );
+		if ( ! arr ) cGrid.set( ck, arr = [] );
+		arr.push( c );
 		crossings.push( Math.round( c.x * 10 ) / 10, Math.round( c.z * 10 ) / 10, Math.round( c.a * 1000 ) / 1000, Math.round( c.w * 10 ) / 10 );
 
 	}

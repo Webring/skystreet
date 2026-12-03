@@ -108,7 +108,7 @@ function spawnInside() {
 function refresh() {
 
 	const s = square();
-	const near = map.getZoom() >= 12;
+	const near = map.getZoom() >= 10;
 	area.setBounds( [ [ s.south, s.west ], [ s.north, s.east ] ] );
 	shade.setLatLngs( [ WORLD, [ [ s.north, s.west ], [ s.north, s.east ], [ s.south, s.east ], [ s.south, s.west ] ] ] );
 	shade.setStyle( { fillOpacity: near ? 0.55 : 0 } );
@@ -118,10 +118,10 @@ function refresh() {
 	ui.sizeValue.textContent = `${km.toFixed( 1 )} км`;
 	ui.sizeNote.textContent = ! near
 		? 'Найди место или приблизь карту: квадрат станет виден'
-		: tiles() > 24
-			? 'Большая карта: дольше собирается и тяжелее для шлема. В шлеме лучше до 4 км'
+		: tiles() > 40
+			? 'Большая карта: скачивание OSM займёт больше времени'
 			: 'Квадрат ровно такой, какой попадёт в игру';
-	ui.sizeNote.classList.toggle( 'warn', near && tiles() > 24 );
+	ui.sizeNote.classList.toggle( 'warn', near && tiles() > 40 );
 	const inside = spawnInside();
 	ui.spawnNote.textContent = picking
 		? 'Нажми на карте, где начать игру'

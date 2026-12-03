@@ -470,6 +470,7 @@ function tryAsRect( outer: XZ[] ): { cx: number; cz: number; w: number; d: numbe
 // ---------- Дороги: склейка, пининг перекрёстков и вычисление перекрёстков ----------
 
 const key5 = ( x: number, z: number ) => `${Math.round( x * 5 )}_${Math.round( z * 5 )}`;
+const numKey5 = ( x: number, z: number ) => ( Math.round( x * 5 ) + 10_000_000 ) * 20_000_000 + ( Math.round( z * 5 ) + 10_000_000 );
 
 function mergeAdjacentRoads( roads: WorldRoad[] ): WorldRoad[] {
 
@@ -553,27 +554,38 @@ function mergeAdjacentRoads( roads: WorldRoad[] ): WorldRoad[] {
 
 export function computeJunctions( roads: WorldRoad[] ): number[] {
 
-	const counts = new Map<string, { x: number; z: number; c: number }>();
+	const state = new Map<number, number>();
+	const firstXZ: number[] = [];
+	const seen = new Set<number>();
+	const out: number[] = [];
 	for ( const r of roads ) {
 
 		if ( r.k > 2 ) continue;
-		const seen = new Set<string>();
+		seen.clear();
 		for ( let i = 0; i + 1 < r.p.length; i += 2 ) {
 
 			const x = r.p[ i ], z = r.p[ i + 1 ];
-			const key = key5( x, z );
+			const key = numKey5( x, z );
 			if ( seen.has( key ) ) continue;
 			seen.add( key );
-			const entry = counts.get( key );
-			if ( entry ) entry.c ++;
-			else counts.set( key, { x, z, c: 1 } );
+			const s = state.get( key );
+			if ( s === undefined ) {
+
+				state.set( key, - ( firstXZ.length + 1 ) );
+				firstXZ.push( x, z );
+
+			} else if ( s < 0 ) {
+
+				const idx = - s - 1;
+				out.push( firstXZ[ idx ], firstXZ[ idx + 1 ] );
+				state.set( key, 1 );
+
+			}
 
 		}
 
 	}
 
-	const out: number[] = [];
-	for ( const e of counts.values() ) if ( e.c >= 2 ) out.push( e.x, e.z );
 	return out;
 
 }
