@@ -3,6 +3,7 @@
 // Формат terrain.q16: 16-битное квантование высот с 2D-предиктором и int16-дельтами.
 
 import type { Bounds, WorldArea, WorldBarrier, WorldBuilding, WorldData, WorldRoad } from './format.ts';
+import { BandedRing } from '../bandedRing.ts';
 
 const MAGIC = 0x57594c46; // 'FLYW' в little-endian (0x46, 0x4c, 0x59, 0x57)
 const BIN_VERSION = 1;
@@ -724,8 +725,8 @@ export function scatterTrees(
 
 	const fillPoly = ( item: TreePoly, spacing: number ) => {
 
-		const outer = item.a.o;
-		const holes = item.a.h || [];
+		const outer = new BandedRing( item.a.o );
+		const holes = ( item.a.h || [] ).map( ( h ) => new BandedRing( h ) );
 		const minLoopX = bounds.minX - spacing, maxLoopX = maxX + spacing;
 		const minLoopZ = bounds.minZ - spacing, maxLoopZ = maxZ + spacing;
 		const x0 = item.ax0 < minLoopX ? item.ax0 + Math.ceil( ( minLoopX - item.ax0 ) / spacing ) * spacing : item.ax0;
@@ -737,7 +738,7 @@ export function scatterTrees(
 
 			const jx = x + ( rnd() - 0.5 ) * spacing * 0.8, jz = z + ( rnd() - 0.5 ) * spacing * 0.8;
 			if ( ! inBounds( jx, jz ) ) continue;
-			if ( ! pointInFlatRing( jx, jz, outer ) || holes.some( ( h ) => pointInFlatRing( jx, jz, h ) ) ) continue;
+			if ( ! outer.contains( jx, jz ) || holes.some( ( h ) => h.contains( jx, jz ) ) ) continue;
 			if ( inBuilding( jx, jz ) ) continue;
 			out.push( Math.round( jx * 10 ) / 10, Math.round( jz * 10 ) / 10, Math.round( ( 0.7 + rnd() * 0.6 ) * 100 ) / 100 );
 			if ( out.length >= maxLen ) return true;

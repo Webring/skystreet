@@ -351,7 +351,8 @@ export function buildRoads( data: { roads?: WorldRoad[]; junctions?: number[]; c
 
 	// «Зебры»: полосы вдоль движения поперёк всей дороги
 	const cr = data.crossings || [];
-	const placed: number[][] = []; // центры уже нарисованных полос: соседние «зебры» не рисуем друг на друге
+	const placed = new Map<string, number[][]>(); // центры уже нарисованных полос: соседние «зебры» не рисуем друг на друге
+	const STRIPE_GAP = 1.6;
 	for ( let i = 0; i < cr.length; i += 4 ) {
 
 		const [ x, z, a, w ] = [ cr[ i ], cr[ i + 1 ], cr[ i + 2 ], cr[ i + 3 ] ];
@@ -361,8 +362,18 @@ export function buildRoads( data: { roads?: WorldRoad[]; junctions?: number[]; c
 
 			const off = - ( n - 1 ) / 2 + k;
 			const cx = x + nx * off, cz = z + nz * off;
-			if ( placed.some( ( p ) => p[ 2 ] !== i && Math.hypot( p[ 0 ] - cx, p[ 1 ] - cz ) < 1.6 ) ) continue;
-			placed.push( [ cx, cz, i ] );
+			const gx = Math.floor( cx / STRIPE_GAP ), gz = Math.floor( cz / STRIPE_GAP );
+			let busy = false;
+			for ( let u = - 1; u <= 1 && ! busy; u ++ ) for ( let v = - 1; v <= 1 && ! busy; v ++ ) {
+
+				busy = ( placed.get( `${gx + u},${gz + v}` ) ?? [] ).some( ( p ) => p[ 2 ] !== i && Math.hypot( p[ 0 ] - cx, p[ 1 ] - cz ) < STRIPE_GAP );
+
+			}
+
+			if ( busy ) continue;
+			const cell = `${gx},${gz}`;
+			if ( ! placed.has( cell ) ) placed.set( cell, [] );
+			placed.get( cell )!.push( [ cx, cz, i ] );
 			ribbon( marks, [ [ cx - dx * 1.5, cz - dz * 1.5 ], [ cx + dx * 1.5, cz + dz * 1.5 ] ], 0.5, 0.135, 0xffffff, hf, { uScale: 0, vScale: 0 } );
 
 		}

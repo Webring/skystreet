@@ -7,6 +7,7 @@ import { readZipIndex, entryBytes } from '../src/world/flymap/zip.ts';
 import { openFlymap } from '../src/world/flymap/package.ts';
 import { readPackageData } from '../src/world/osmWorld.ts';
 import type { Manifest } from '../src/world/flymap/format.ts';
+import { BandedRing } from '../src/world/bandedRing.ts';
 
 const CENTER = { lat: 55.01, lon: - 30.02 };
 
@@ -206,5 +207,50 @@ test( 'остановка: сборка прерывается на ожидан
 		globalThis.fetch = real;
 
 	}
+
+} );
+
+test( 'точка внутри контура по полосам: ответ тот же, что у перебора всего контура', () => {
+
+	let seed = 7;
+	const rnd = () => ( seed = ( seed * 16807 ) % 2147483647 ) / 2147483647;
+	const ring: number[] = [];
+	const n = 2000;
+	for ( let i = 0; i < n; i ++ ) {
+
+		const a = ( i / n ) * Math.PI * 2, r = 300 + rnd() * 250 + ( i % 7 === 0 ? 120 : 0 );
+		ring.push( Math.round( Math.cos( a ) * r * 10 ) / 10, Math.round( Math.sin( a ) * r * 10 ) / 10 );
+
+	}
+
+	const slow = ( x: number, z: number ) => {
+
+		let inside = false;
+		for ( let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2 ) {
+
+			const xi = ring[ i ], zi = ring[ i + 1 ], xj = ring[ j ], zj = ring[ j + 1 ];
+			if ( ( zi > z ) !== ( zj > z ) && x < ( ( xj - xi ) * ( z - zi ) ) / ( zj - zi ) + xi ) inside = ! inside;
+
+		}
+
+		return inside;
+
+	};
+
+	const fast = new BandedRing( ring );
+	const pairs = new BandedRing( Array.from( { length: n }, ( _, i ) => [ ring[ i * 2 ], ring[ i * 2 + 1 ] ] as [ number, number ] ) );
+	const zs = [ ...Array.from( { length: 40 }, ( _, i ) => ( i - 20 ) * 32 ), ...ring.filter( ( _, i ) => i % 2 === 1 ).slice( 0, 300 ) ];
+	let inside = 0;
+	for ( let k = 0; k < 20000; k ++ ) {
+
+		const x = ( rnd() - 0.5 ) * 1400, z = k < zs.length * 3 ? zs[ k % zs.length ] : ( rnd() - 0.5 ) * 1400;
+		const want = slow( x, z );
+		assert.equal( fast.contains( x, z ), want, `точка ${x}, ${z}` );
+		assert.equal( pairs.contains( x, z ), want );
+		if ( want ) inside ++;
+
+	}
+
+	assert.ok( inside > 3000 && inside < 17000, `внутри ${inside}` );
 
 } );

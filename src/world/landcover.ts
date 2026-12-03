@@ -3,6 +3,7 @@ import type { HeightField } from '../physics/heightfield.ts';
 import type { BuildingSpec, XZ } from './buildings.ts';
 import type { WorldArea, WorldBarrier, WorldRoad } from './flymap/format.ts';
 import { attachCraterCutout, injectCraterCutout, type CraterUniforms } from './crater.ts';
+import { BandedRing } from './bandedRing.ts';
 
 // Покрытие земли и заборы из OSM (scripts/build-osm-map.ts → data.areas, data.barriers):
 //  • газоны, площадки, парковки, подлесок — плоские участки точно по рельефу;
@@ -222,18 +223,31 @@ class PolyGrid<T> {
 
 	cell: number;
 	map: Map<string, T[]>;
+	big: { item: T; i0: number; i1: number; j0: number; j1: number }[];
+	order: Map<T, number>;
 
 	constructor( cell = 48 ) {
 
 		this.cell = cell;
 		this.map = new Map();
+		this.big = [];
+		this.order = new Map();
 
 	}
 
 	add( item: T, minX: number, minZ: number, maxX: number, maxZ: number ) {
 
 		const c = this.cell;
-		for ( let i = Math.floor( minX / c ); i <= Math.floor( maxX / c ); i ++ ) for ( let j = Math.floor( minZ / c ); j <= Math.floor( maxZ / c ); j ++ ) {
+		const i0 = Math.floor( minX / c ), i1 = Math.floor( maxX / c ), j0 = Math.floor( minZ / c ), j1 = Math.floor( maxZ / c );
+		this.order.set( item, this.order.size );
+		if ( ( i1 - i0 + 1 ) * ( j1 - j0 + 1 ) > 256 ) {
+
+			this.big.push( { item, i0, i1, j0, j1 } );
+			return;
+
+		}
+
+		for ( let i = i0; i <= i1; i ++ ) for ( let j = j0; j <= j1; j ++ ) {
 
 			const k = i + ',' + j;
 			if ( ! this.map.has( k ) ) this.map.set( k, [] );
@@ -245,7 +259,12 @@ class PolyGrid<T> {
 
 	near( x: number, z: number ) {
 
-		return this.map.get( Math.floor( x / this.cell ) + ',' + Math.floor( z / this.cell ) ) || [];
+		const i = Math.floor( x / this.cell ), j = Math.floor( z / this.cell );
+		const own = this.map.get( i + ',' + j ) || [];
+		if ( ! this.big.length ) return own;
+		const hits = this.big.filter( ( b ) => i >= b.i0 && i <= b.i1 && j >= b.j0 && j <= b.j1 ).map( ( b ) => b.item );
+		if ( ! hits.length ) return own;
+		return [ ...own, ...hits ].sort( ( a, b ) => this.order.get( a )! - this.order.get( b )! );
 
 	}
 
@@ -934,11 +953,11 @@ export function buildLandcover(
 	const fences = buildBarriers( data.barriers || [], hf, anisotropy, craters );
 
 	// Где трава не растёт: дома, дороги, парковки, площадки
-	const block = new PolyGrid<{ ring: XZ[] }>( 32 );
+	const block = new PolyGrid<{ ring: XZ[]; test: BandedRing }>( 32 );
 	for ( const b of buildings ) {
 
 		const [ a, c, d, e ] = bbox( b.outer );
-		block.add( { ring: b.outer }, a, c, d, e );
+		block.add( { ring: b.outer, test: new BandedRing( b.outer ) }, a, c, d, e );
 
 	}
 
@@ -947,7 +966,7 @@ export function buildLandcover(
 		if ( a.k === 0 || a.k === 4 || a.k === 6 || a.k === 7 ) continue;
 		const ring = pairs( a.o );
 		const [ x0, z0, x1, z1 ] = bbox( ring );
-		block.add( { ring }, x0, z0, x1, z1 );
+		block.add( { ring, test: new BandedRing( a.o ) }, x0, z0, x1, z1 );
 
 	}
 
@@ -978,7 +997,7 @@ export function buildLandcover(
 
 		}
 
-		return block.near( x, z ).some( ( p ) => pointInRing( x, z, p.ring ) );
+		return block.near( x, z ).some( ( p ) => p.test.contains( x, z ) );
 
 	};
 
