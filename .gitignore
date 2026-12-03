@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-repo/
 data/raw/
 tools/shots/
 *.log

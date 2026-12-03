@@ -32,6 +32,8 @@ The test city is built in. Any real place can be added as a `.flymap` file with 
 
 You can build a map of any place right in the browser with the [map maker](https://webring.github.io/skystreet/mapmaker/): pick the place, and the map shows up in the game. The command line works too: [how to make a map](docs/flymap.md).
 
+You can also share collections of maps and mods (`.flymod`) via a GitHub repository right on the start page: [how to publish a repository](docs/repos.md).
+
 ## Run it yourself
 
 You need [Bun](https://bun.sh) 1.4 or newer.

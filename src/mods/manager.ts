@@ -28,6 +28,8 @@ export interface ModListItem {
 	error: string | null;
 	builtin: boolean;
 	icon: string;
+	sha256?: string;
+	sourceRepo?: string;
 }
 
 export interface ModPrefs {
@@ -778,6 +780,8 @@ export class ModManager {
 			error: this.errors.get( m.id ) || null,
 			builtin: false,
 			icon: 'hub',
+			...( m.sha256 ? { sha256: m.sha256 } : {} ),
+			...( m.sourceRepo ? { sourceRepo: m.sourceRepo } : {} ),
 		} ) ).sort( ( a, b ) => a.title.localeCompare( b.title, 'ru' ) );
 		const builtin: ModListItem[] = this.builtins.map( ( b ) => ( {
 			id: b.id,
@@ -835,9 +839,15 @@ export class ModManager {
 
 	}
 
-	async installBlob( blob: Blob, opts?: { enabled?: boolean } ): Promise<ModManifest> {
+	async installBlob( blob: Blob, opts?: { enabled?: boolean; sha256?: string; sourceRepo?: string; expectedId?: string } ): Promise<ModManifest> {
 
 		const head = await openFlymod( blob );
+		if ( opts?.expectedId !== undefined && head.manifest.id !== opts.expectedId ) {
+
+			throw new Error( `id мода в архиве («${head.manifest.id}») не совпадает с каталогом («${opts.expectedId}»)` );
+
+		}
+
 		if ( head.manifest.id.startsWith( 'builtin-' ) ) throw new Error( `id «${head.manifest.id}»: имена builtin-* заняты встроенными модами` );
 		const m = await installMod( blob, opts );
 		await this.refreshInstalled();

@@ -12,6 +12,8 @@ export interface StoredMod {
 	added: number;
 	version: number;
 	enabled: boolean;
+	sha256?: string;
+	sourceRepo?: string;
 	blob: Blob;
 }
 export type ModSummary = Omit<StoredMod, 'blob'>;
@@ -52,6 +54,8 @@ async function tx<T>( mode: IDBTransactionMode, fn: ( store: IDBObjectStore ) =>
 const summary = ( r: StoredMod ): ModSummary => ( {
 	id: r.id, title: r.title, description: r.description, author: r.author, modVersion: r.modVersion,
 	size: r.size, added: r.added, version: r.version, enabled: r.enabled !== false,
+	...( r.sha256 ? { sha256: r.sha256 } : {} ),
+	...( r.sourceRepo ? { sourceRepo: r.sourceRepo } : {} ),
 } );
 
 export async function listMods(): Promise<ModSummary[]> {
@@ -92,27 +96,35 @@ export async function setModEnabled( id: string, enabled: boolean ): Promise<boo
 }
 
 // Проверить и установить мод .flymod. Мод с тем же id обновляется.
-export async function installMod( blob: Blob, opts?: { enabled?: boolean } ): Promise<ModManifest> {
+export async function installMod( blob: Blob, opts?: { enabled?: boolean; sha256?: string; sourceRepo?: string; expectedId?: string } ): Promise<ModManifest> {
 
 	const pkg = await openFlymod( blob );
 	const m = pkg.manifest;
+	if ( opts?.expectedId !== undefined && m.id !== opts.expectedId ) {
+
+		throw new Error( `id мода в архиве («${m.id}») не совпадает с каталогом («${opts.expectedId}»)` );
+
+	}
 	const existing = await getMod( m.id ).catch( () => undefined );
 	const enabled = opts?.enabled ?? ( existing ? existing.enabled !== false : true );
 	const copy = blob instanceof File ? new Blob( [ blob ], { type: 'application/zip' } ) : blob;
+	const record: StoredMod = {
+		id: m.id,
+		title: m.title,
+		description: m.description || '',
+		author: m.author || '',
+		modVersion: m.modVersion || '',
+		size: blob.size,
+		added: Date.now(),
+		version: m.version,
+		enabled,
+		blob: copy,
+	};
+	if ( opts?.sha256 ) record.sha256 = opts.sha256;
+	if ( opts?.sourceRepo ) record.sourceRepo = opts.sourceRepo;
 	try {
 
-		await tx( 'readwrite', ( s ) => s.put( {
-			id: m.id,
-			title: m.title,
-			description: m.description || '',
-			author: m.author || '',
-			modVersion: m.modVersion || '',
-			size: blob.size,
-			added: Date.now(),
-			version: m.version,
-			enabled,
-			blob: copy,
-		} ) );
+		await tx( 'readwrite', ( s ) => s.put( record ) );
 
 	} catch ( e ) {
 
