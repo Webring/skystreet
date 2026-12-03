@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CFG, type Config } from '../config.ts';
-import { Vehicle, type VehicleKind } from './vehicles.ts';
+import type { Vehicle } from './vehicles.ts';
+import type { VehicleDef } from '../content/types.ts';
 import { collideHull } from './physics.ts';
 import type { CollisionWorld } from '../physics/collision.ts';
 import type { Runway } from '../world/world.ts';
@@ -8,8 +9,6 @@ import type { Runway } from '../world/world.ts';
 const _down = new THREE.Vector3( 0, - 1, 0 );
 const _v = new THREE.Vector3();
 const _o = new THREE.Vector3();
-
-const SPAWN_DIST = { car: 4.5, manual: 4.5, flycar: 4.5, heli: 8.5, plane: 30, ufo: 8.5 };
 
 // Транспорт в мире: появление перед игроком, кто рядом, шаг физики пустых машин.
 export class VehicleManager {
@@ -78,13 +77,13 @@ export class VehicleManager {
 
 	// Место перед игроком, где сверху ничего нет (не внутри и не под домом).
 	// Возвращает { x, z, top } — top: высота поверхности под точкой (крыша или земля).
-	findSpot( kind: VehicleKind, feet: THREE.Vector3, yaw: number ) {
+	findSpot( v: Vehicle, feet: THREE.Vector3, yaw: number ) {
 
-		const base = SPAWN_DIST[ kind ];
+		const base = v.spawnDist;
 		const tries: [ number, number ][] = [];
 		for ( const da of [ 0, 0.5, - 0.5, 1.1, - 1.1, 1.8, - 1.8, Math.PI ] ) for ( const k of [ 1, 0.6, 1.6 ] ) tries.push( [ yaw + da, base * k ] );
 		// машину сначала ищем на том же уровне (на той же крыше), потом где угодно ниже
-		const passes = kind === 'car' || kind === 'manual' || kind === 'flycar' ? [ 1.5, Infinity ] : [ Infinity ];
+		const passes = v.groundFirst ? [ 1.5, Infinity ] : [ Infinity ];
 		for ( const maxDrop of passes ) for ( const [ a, dist ] of tries ) {
 
 			const x = feet.x - Math.sin( a ) * dist, z = feet.z - Math.cos( a ) * dist;
@@ -106,82 +105,32 @@ export class VehicleManager {
 
 	}
 
-	// kind — вид транспорта или 'plane-air' (самолёт сразу в небе)
-	spawn( kind: VehicleKind | 'plane-air', feet: THREE.Vector3, yaw: number ) {
+	create( def: VehicleDef ) {
 
-		const air = kind === 'plane-air';
-		if ( air ) kind = 'plane';
-		for ( const v of this.list.filter( ( q ) => q.kind === kind ) ) this.remove( v );
-		const v = new Vehicle( kind as VehicleKind, this.cfg );
-		if ( kind === 'plane' ) {
-
-			const rw = air ? null : this.findRunway( feet );
-			if ( rw ) return this.spawnPlaneOnGround( v, rw );
-			return this.spawnPlane( v, feet, yaw );
-
-		}
-		const spot = this.findSpot( kind as VehicleKind, feet, yaw );
-		const drop = feet.y - spot.top;
-		const pos = new THREE.Vector3( spot.x, 0, spot.z );
-		let airborne = false;
-		if ( kind === 'car' || kind === 'manual' || kind === 'flycar' ) {
-
-			pos.y = spot.top + this.cfg.car.rideHeight + 0.15;
-
-		} else if ( kind === 'heli' ) {
-
-			if ( drop < 4 ) pos.y = spot.top + this.cfg.heli.skidHeight + 0.05;
-			else {
-
-				// стоим на крыше или в воздухе — вертолёт висит рядом на нашей высоте
-				pos.y = feet.y + 1.5;
-				airborne = true;
-
-			}
-
-		} else {
-
-			pos.y = drop < 4 ? spot.top + 1.8 : feet.y + 1.5;
-
-		}
-
-		v.place( pos, yaw, airborne );
-		// не застрять в стене
-		for ( let i = 0; i < 4; i ++ ) collideHull( this.world, v.phys, v.phys.c.hull, 0 );
-		v.phys.vel.set( 0, 0, 0 );
-		v.sync( 0 );
-		this.scene.add( v.group );
-		this.list.push( v );
+		const v = def.create( this.cfg );
+		v.kind = def.id;
+		v.label = def.label;
 		return v;
 
 	}
 
-	// Самолёт появляется в воздухе с разгоном: взлетать с улиц тесно (но сесть и взлететь можно)
-	spawnPlane( v: Vehicle, feet: THREE.Vector3, yaw: number ) {
+	spawn( def: VehicleDef, variant: string, feet: THREE.Vector3, yaw: number ) {
 
-		const fx = - Math.sin( yaw ), fz = - Math.cos( yaw );
-		const x = feet.x + fx * SPAWN_DIST.plane, z = feet.z + fz * SPAWN_DIST.plane;
-		_o.set( x, feet.y + 3000, z );
-		const hit = this.world.raycast( _o, _down, 6000 );
-		const top = hit ? hit.point.y : feet.y;
-		const ground = this.world.ground ? this.world.ground.at( x, z ) : 0;
-		let y = Math.max( top + 60, feet.y + 40, ground + 120 );
-		if ( this.world.bounds?.maxY ) y = Math.min( y, this.world.bounds.maxY - 50 );
-		v.place( new THREE.Vector3( x, y, z ), yaw, true, 40 );
-		this.scene.add( v.group );
-		this.list.push( v );
-		return v;
+		this.removeKind( def.id );
+		const v = this.create( def );
+		if ( def.spawn ) def.spawn( this, v, feet, yaw, variant );
+		else {
 
-	}
+			const spot = this.findSpot( v, feet, yaw );
+			const { y, airborne } = v.restHeight( spot, feet.y - spot.top, feet );
+			v.place( new THREE.Vector3( spot.x, y, spot.z ), yaw, airborne );
+			// не застрять в стене
+			for ( let i = 0; i < 4; i ++ ) collideHull( this.world, v.phys, v.phys.c.hull, 0 );
+			v.phys.vel.set( 0, 0, 0 );
+			v.sync( 0 );
 
-	// Самолёт стоит в начале свободной прямой, носом вдоль неё
-	spawnPlaneOnGround( v: Vehicle, rw: Runway & { len: number } ) {
+		}
 
-		const g = this.world.ground ? this.world.ground.at( rw.x, rw.z ) : 0;
-		const yaw = Math.atan2( - rw.dx, - rw.dz );
-		v.place( new THREE.Vector3( rw.x, g + this.cfg.plane.gearH + 0.05, rw.z ), yaw, false );
-		v.runway = rw.len;
-		v.sync( 0 );
 		this.scene.add( v.group );
 		this.list.push( v );
 		return v;
@@ -201,6 +150,12 @@ export class VehicleManager {
 
 	}
 
+	removeKind( kind: string ) {
+
+		for ( const v of this.list.filter( ( q ) => q.kind === kind ) ) this.remove( v );
+
+	}
+
 	// Ближайший свободный транспорт, к которому можно сесть
 	nearest( pos: THREE.Vector3, maxDist = 3.4 ) {
 
@@ -209,8 +164,7 @@ export class VehicleManager {
 
 			if ( v.occupied ) continue;
 			const d = v.worldPoint( v.entry, _v ).distanceTo( pos );
-			const reach = v.kind === 'car' || v.kind === 'manual' ? bestD : bestD + 1.2; // у вертолёта и тарелки дверь дальше от центра
-			if ( d < reach ) {
+			if ( d < bestD + v.reach ) {
 
 				bestD = Math.min( d, bestD );
 				best = v;

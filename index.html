@@ -58,6 +58,10 @@
 				<div class="map-list" id="mods">
 					<!-- установленные моды .flymod добавляет main.js -->
 				</div>
+				<details class="expander" id="mods-builtin">
+					<summary><span class="icon">hub</span>Встроенные: герои и транспорт</summary>
+					<div class="body"><div class="map-list" id="mods-builtin-list"></div></div>
+				</details>
 				<details class="expander" id="mod-add">
 					<summary><span class="icon">add</span>Добавить мод</summary>
 					<div class="body">
@@ -76,12 +80,7 @@
 
 			<section class="section">
 				<div class="section-head"><span class="icon">rocket_launch</span><div><h2>Герой</h2><p>В VR меняется на экране левого запястья</p></div></div>
-				<div class="connected" id="modes">
-					<button class="seg" data-mode="odm"><span class="icon">swords</span>Разведчик<small>Свобода за стеной</small></button>
-					<button class="seg" data-mode="spider"><span class="icon">hub</span>Стенолаз<small>Дружелюбный сосед</small></button>
-					<button class="seg" data-mode="flight"><span class="icon">rocket_launch</span>Алый плащ<small>Это птица? Это самолёт?</small></button>
-					<button class="seg" data-mode="bat"><span class="icon">paragliding</span>Ночной страж<small>Сигнал на облаках</small></button>
-				</div>
+				<div class="connected" id="modes"></div>
 				<label class="switch-row">
 					<span class="text"><b>Комфорт-виньетка</b><span>Затемняет края при быстром движении, меньше укачивает</span></span>
 					<span class="switch"><input type="checkbox" id="comfort" checked /><span class="track"></span><span class="handle"><span class="icon">check</span></span></span>

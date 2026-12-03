@@ -15,6 +15,7 @@ import { packModDir } from '../scripts/lib/flymod.ts';
 import { HeightField, MAX_CRATERS } from '../src/physics/heightfield.ts';
 import { CollisionWorld } from '../src/physics/collision.ts';
 import { Simulation } from '../src/physics/sim.ts';
+import { BUILTIN_HEROES } from '../src/builtin/index.ts';
 import { createTestCity } from '../src/world/testCity.ts';
 import { createCraterUniforms, syncCraterUniforms } from '../src/world/crater.ts';
 import type { GameWorld } from '../src/world/world.ts';
@@ -117,7 +118,7 @@ test( 'manifest .flymod: проверка валидации и ошибок н�
 	const bad = ( m: unknown ) => validateModManifest( m, files ).errors.join( ' | ' );
 	assert.match( bad( null ), /объект JSON/ );
 	assert.match( bad( manifest( { format: 'flymap' } ) ), /format/ );
-	assert.match( bad( manifest( { version: 2 } ) ), /обнови игру/ );
+	assert.match( bad( manifest( { version: 3 } ) ), /обнови игру/ );
 	assert.match( bad( manifest( { id: 'Плохой_ID' } ) ), /id/ );
 	assert.match( bad( manifest( { title: '' } ) ), /title/ );
 	assert.match( bad( manifest( { entry: 'mod.ts' } ) ), /\.js или \.mjs/ );
@@ -255,7 +256,7 @@ test( 'ModManager: загрузка, экшены, горячие клавиши
 		packModDir( modDir, zipPath );
 
 		const world = createTestCity( { anisotropy: 1 } );
-		const sim = new Simulation( world.collision, CFG );
+		const sim = new Simulation( world.collision, CFG, BUILTIN_HEROES );
 		const worldRef = { current: world as GameWorld | null };
 		const simRef = { current: sim as Simulation | null };
 		const { host, banners } = makeMockHost( worldRef, simRef );
@@ -308,7 +309,7 @@ test( 'реальный пакет mods/ufo-abduction: сборка, валид�
 			assert.equal( pkg.warnings.length, 0 );
 
 			const world = createTestCity( { anisotropy: 1 } );
-			const sim = new Simulation( world.collision, CFG );
+			const sim = new Simulation( world.collision, CFG, BUILTIN_HEROES );
 			sim.setSpawn( world.spawn );
 			sim.respawn();
 			const worldRef = { current: world as GameWorld | null };
@@ -527,7 +528,7 @@ test( 'ModManager: startup активирует только установле�
 		assert.equal( fetchCalls, 1 );
 		assert.equal( mgr.runtimes.has( 'url-single-mod' ), true );
 		assert.equal( mgr.list().length, 1 );
-		assert.equal( 'builtin' in mgr.list()[ 0 ], false );
+		assert.equal( mgr.list()[ 0 ].builtin, false );
 		assert.equal( banners.filter( ( b ) => b.title === 'activated' ).length, 1 );
 		mgr.disposeAll();
 

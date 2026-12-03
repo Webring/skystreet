@@ -7,10 +7,14 @@ import type { VRMenu } from '../render/vrMenu.ts';
 import type { VehicleManager } from '../vehicles/manager.ts';
 import type { Vehicle } from '../vehicles/vehicles.ts';
 import type { GameWorld } from '../world/world.ts';
-import type { ModManifest } from './format.ts';
+import { VERSION, type ModManifest } from './format.ts';
 import { openFlymod, type Flymod } from './package.ts';
 import { listMods, getMod, installMod, setModEnabled, deleteMod, downloadMod, type ModSummary } from './store.ts';
-import type { ModActionOptions, ModApi, ModWorldApi, RegisteredModAction } from './api.ts';
+import type { BuiltinMod, ModActionOptions, ModApi, ModWorldApi, RegisteredModAction } from './api.ts';
+import { MOD_LIB } from './lib.ts';
+import { Registry } from '../content/registry.ts';
+import { spawnsOf, type HeroDef, type VehicleDef } from '../content/types.ts';
+import { GADGETS } from '../render/handModel.ts';
 
 export interface ModListItem {
 	id: string;
@@ -22,6 +26,13 @@ export interface ModListItem {
 	enabled: boolean;
 	active: boolean;
 	error: string | null;
+	builtin: boolean;
+	icon: string;
+}
+
+export interface ModPrefs {
+	get( key: string ): string | null;
+	set( key: string, value: string ): void;
 }
 
 export interface ModHost {
@@ -38,6 +49,7 @@ export interface ModHost {
 	getSeated(): Vehicle | null;
 	getLookDirection( out: THREE.Vector3 ): THREE.Vector3;
 	getGame(): unknown;
+	prefs?: ModPrefs;
 	onModsChange?: () => void;
 }
 
@@ -48,7 +60,10 @@ interface ActionEntry extends RegisteredModAction {
 interface ModRuntime {
 	id: string;
 	title: string;
-	pkg: Flymod;
+	manifest: ModManifest;
+	pkg: Flymod | null;
+	builtin: boolean;
+	rank: number;
 	updates: { fn: ( dt: number ) => void; dead: boolean }[];
 	worldLoads: ( ( world: ModWorldApi ) => void )[];
 	worldUnloads: ( () => void )[];
@@ -59,6 +74,45 @@ interface ModRuntime {
 }
 
 const _zeroVec = new THREE.Vector3();
+const BUILTIN_OFF = 'builtinOff';
+
+function requireFn( def: object, key: string, what: string ) {
+
+	if ( typeof ( def as Record<string, unknown> )[ key ] !== 'function' ) throw new Error( `${what}: нужна функция ${key}()` );
+
+}
+
+function requireStr( def: object, key: string, what: string ) {
+
+	const v = ( def as Record<string, unknown> )[ key ];
+	if ( typeof v !== 'string' || ! v ) throw new Error( `${what}: нужна строка ${key}` );
+
+}
+
+function checkHero( def: HeroDef ) {
+
+	const what = `герой «${def?.id}»`;
+	requireStr( def, 'id', what );
+	requireStr( def, 'name', what );
+	requireStr( def, 'icon', what );
+	requireFn( def, 'create', what );
+	if ( ! def.hints || typeof def.hints.vr !== 'string' || typeof def.hints.pc !== 'string' ) throw new Error( `${what}: нужны hints.vr и hints.pc` );
+	if ( ! def.look || typeof def.look.glove !== 'number' || typeof def.look.cuff !== 'number' ) throw new Error( `${what}: нужен look { glove, cuff, gadget }` );
+	if ( def.look.gadget !== null && ! GADGETS.includes( def.look.gadget ) ) throw new Error( `${what}: look.gadget должен быть null или одним из ${GADGETS.join( ', ' )}` );
+
+}
+
+function checkVehicle( def: VehicleDef ) {
+
+	const what = `транспорт «${def?.id}»`;
+	requireStr( def, 'id', what );
+	requireStr( def, 'label', what );
+	requireStr( def, 'icon', what );
+	requireFn( def, 'create', what );
+	if ( ! def.hints || typeof def.hints.vr !== 'string' || typeof def.hints.pc !== 'string' ) throw new Error( `${what}: нужны hints.vr и hints.pc` );
+	if ( def.spawns && ( ! Array.isArray( def.spawns ) || ! def.spawns.length ) ) throw new Error( `${what}: spawns должен быть непустым списком` );
+
+}
 
 async function importModuleCode( code: string ): Promise<Record<string, unknown>> {
 
@@ -100,14 +154,30 @@ export class ModManager {
 	installed: ModSummary[];
 	errors: Map<string, string>;
 	safeMode: boolean;
+	builtins: BuiltinMod[];
+	builtinOff: Set<string>;
+	heroes: Registry<HeroDef>;
+	vehicles: Registry<VehicleDef>;
+	seq: number;
 
-	constructor( host: ModHost ) {
+	constructor( host: ModHost, builtins: BuiltinMod[] = [] ) {
 
 		this.host = host;
 		this.runtimes = new Map();
 		this.installed = [];
 		this.errors = new Map();
 		this.safeMode = false;
+		this.builtins = builtins;
+		this.builtinOff = new Set();
+		this.heroes = new Registry( 'Герой' );
+		this.vehicles = new Registry( 'Транспорт' );
+		this.seq = 0;
+
+	}
+
+	isBuiltin( id: string ) {
+
+		return this.builtins.some( ( b ) => b.id === id );
 
 	}
 
@@ -185,18 +255,28 @@ export class ModManager {
 
 		const host = this.host;
 		const self = this;
-		const pkg = rt.pkg;
-		const modId = pkg.manifest.id;
+		const modId = rt.manifest.id;
+		const pkg = () => {
+
+			if ( ! rt.pkg ) throw new Error( `у встроенного мода ${modId} нет файлов` );
+			return rt.pkg;
+
+		};
+		const needV2 = ( what: string ) => {
+
+			if ( rt.manifest.version < 2 ) throw new Error( `${what}: в manifest.json нужен "version": 2` );
+
+		};
 
 		return {
 			THREE,
 			id: modId,
-			manifest: pkg.manifest,
-			readText: ( path: string ) => pkg.text( path ),
-			readBytes: ( path: string ) => pkg.bytes( path ),
+			manifest: rt.manifest,
+			readText: ( path: string ) => pkg().text( path ),
+			readBytes: ( path: string ) => pkg().bytes( path ),
 			async assetUrl( path: string, mime?: string ) {
 
-				const u = await pkg.assetUrl( path, mime );
+				const u = await pkg().assetUrl( path, mime );
 				rt.assetUrls.push( u );
 				return u;
 
@@ -399,32 +479,34 @@ export class ModManager {
 
 				},
 			},
+			lib: MOD_LIB,
+			registerHero( def: HeroDef ) {
+
+				needV2( 'registerHero' );
+				checkHero( def );
+				const off = self.heroes.add( def, modId, rt.rank );
+				rt.disposes.push( off );
+				return off;
+
+			},
+			registerVehicle( def: VehicleDef ) {
+
+				needV2( 'registerVehicle' );
+				checkVehicle( def );
+				const taken = new Set( self.vehicles.list().flatMap( ( v ) => [ v.id, ...spawnsOf( v ).map( ( s ) => s.id ) ] ) );
+				for ( const s of spawnsOf( def ) ) if ( s.id !== def.id && taken.has( s.id ) ) throw new Error( `транспорт «${def.id}»: вариант «${s.id}» уже занят` );
+				const off = self.vehicles.add( def, modId, rt.rank );
+				rt.disposes.push( off );
+				return off;
+
+			},
 		};
 
 	}
 
 	async activatePackage( pkg: Flymod ): Promise<boolean> {
 
-		const id = pkg.manifest.id;
-		const title = pkg.manifest.title;
-		this.deactivateMod( id );
-		this.errors.delete( id );
-
-		const rt: ModRuntime = {
-			id,
-			title,
-			pkg,
-			updates: [],
-			worldLoads: [],
-			worldUnloads: [],
-			disposes: [],
-			actions: [],
-			assetUrls: [],
-			error: null,
-		};
-		this.runtimes.set( id, rt );
-
-		try {
+		return this.activate( pkg.manifest, pkg, false, 1000 + this.seq ++, async () => {
 
 			const code = await pkg.text( pkg.manifest.entry );
 			const mod = await importModuleCode( code );
@@ -437,8 +519,48 @@ export class ModManager {
 						? def.activate.bind( def )
 						: null;
 			if ( ! fn ) throw new Error( `в ${pkg.manifest.entry} нет activate(api)` );
+			return fn as ( api: ModApi ) => unknown;
+
+		} );
+
+	}
+
+	activateBuiltin( b: BuiltinMod ) {
+
+		const manifest: ModManifest = { format: 'flymod', version: VERSION, id: b.id, title: b.title, description: b.description, author: 'Skystreet', entry: 'builtin' };
+		return this.activate( manifest, null, true, this.builtins.indexOf( b ), async () => ( api: ModApi ) => b.activate( api ) );
+
+	}
+
+	private async activate( manifest: ModManifest, pkg: Flymod | null, builtin: boolean, rank: number, load: () => Promise<( api: ModApi ) => unknown> ): Promise<boolean> {
+
+		const id = manifest.id;
+		const title = manifest.title;
+		this.deactivateMod( id );
+		this.errors.delete( id );
+
+		const rt: ModRuntime = {
+			id,
+			title,
+			manifest,
+			pkg,
+			builtin,
+			rank,
+			updates: [],
+			worldLoads: [],
+			worldUnloads: [],
+			disposes: [],
+			actions: [],
+			assetUrls: [],
+			error: null,
+		};
+		this.runtimes.set( id, rt );
+
+		try {
+
+			const fn = await load();
 			const api = this.createApi( rt );
-			const res = await ( fn as ( api: ModApi ) => unknown )( api );
+			const res = await fn( api );
 			if ( typeof res === 'function' ) rt.disposes.push( res as () => void );
 			else if ( res && typeof ( res as { dispose?: unknown } ).dispose === 'function' ) {
 
@@ -644,7 +766,7 @@ export class ModManager {
 
 	list(): ModListItem[] {
 
-		return this.installed.map( ( m ) => ( {
+		const own: ModListItem[] = this.installed.map( ( m ) => ( {
 			id: m.id,
 			title: m.title,
 			description: m.description,
@@ -654,12 +776,69 @@ export class ModManager {
 			enabled: ! this.safeMode && m.enabled,
 			active: this.runtimes.has( m.id ),
 			error: this.errors.get( m.id ) || null,
+			builtin: false,
+			icon: 'hub',
 		} ) ).sort( ( a, b ) => a.title.localeCompare( b.title, 'ru' ) );
+		const builtin: ModListItem[] = this.builtins.map( ( b ) => ( {
+			id: b.id,
+			title: b.title,
+			description: b.description,
+			author: 'Skystreet',
+			modVersion: '',
+			size: 0,
+			enabled: ! this.builtinOff.has( b.id ),
+			active: this.runtimes.has( b.id ),
+			error: this.errors.get( b.id ) || null,
+			builtin: true,
+			icon: b.icon,
+		} ) );
+		return [ ...builtin, ...own ];
+
+	}
+
+	canDisable( id: string ) {
+
+		const heroes = this.heroes.list();
+		return ! heroes.length || heroes.some( ( h ) => this.heroes.owner( h.id ) !== id );
+
+	}
+
+	private assertCanDisable( id: string ) {
+
+		if ( ! this.canDisable( id ) ) throw new Error( 'это последний мод с героями: без героя играть нельзя' );
+
+	}
+
+	private saveBuiltinOff() {
+
+		this.host.prefs?.set( BUILTIN_OFF, JSON.stringify( [ ...this.builtinOff ] ) );
+
+	}
+
+	private loadBuiltinOff() {
+
+		const raw = this.host.prefs?.get( BUILTIN_OFF );
+		if ( ! raw ) return;
+		let ids: unknown;
+		try {
+
+			ids = JSON.parse( raw );
+
+		} catch ( e ) {
+
+			console.warn( 'Список выключенных встроенных модов не читается, все включены', e );
+			return;
+
+		}
+
+		if ( Array.isArray( ids ) ) for ( const id of ids ) if ( this.isBuiltin( id ) ) this.builtinOff.add( id );
 
 	}
 
 	async installBlob( blob: Blob, opts?: { enabled?: boolean } ): Promise<ModManifest> {
 
+		const head = await openFlymod( blob );
+		if ( head.manifest.id.startsWith( 'builtin-' ) ) throw new Error( `id «${head.manifest.id}»: имена builtin-* заняты встроенными модами` );
 		const m = await installMod( blob, opts );
 		await this.refreshInstalled();
 		if ( ! this.safeMode && ( opts?.enabled ?? true ) ) {
@@ -681,6 +860,20 @@ export class ModManager {
 	}
 
 	async setEnabled( id: string, enabled: boolean ): Promise<boolean> {
+
+		if ( ! enabled ) this.assertCanDisable( id );
+		const b = this.builtins.find( ( q ) => q.id === id );
+		if ( b ) {
+
+			if ( enabled ) this.builtinOff.delete( id );
+			else this.builtinOff.add( id );
+			this.saveBuiltinOff();
+			if ( enabled ) await this.activateBuiltin( b );
+			else this.deactivateMod( id );
+			this.host.onModsChange?.();
+			return true;
+
+		}
 
 		const inDb = await setModEnabled( id, enabled ).catch( () => false );
 		if ( ! inDb ) return false;
@@ -704,6 +897,8 @@ export class ModManager {
 
 	async uninstall( id: string ) {
 
+		if ( this.isBuiltin( id ) ) throw new Error( 'встроенный мод не удаляется, его можно только выключить' );
+		this.assertCanDisable( id );
 		this.deactivateMod( id );
 		this.errors.delete( id );
 		await deleteMod( id );
@@ -714,6 +909,8 @@ export class ModManager {
 	async startup( { safeMode = false }: { safeMode?: boolean } = {} ) {
 
 		this.safeMode = safeMode;
+		this.loadBuiltinOff();
+		for ( const b of this.builtins ) if ( ! this.builtinOff.has( b.id ) ) await this.activateBuiltin( b );
 		await this.refreshInstalled();
 
 		if ( ! safeMode ) {

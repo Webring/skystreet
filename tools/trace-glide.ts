@@ -5,14 +5,16 @@ import * as THREE from 'three';
 import { CollisionWorld } from '../src/physics/collision.ts';
 import { HeightField } from '../src/physics/heightfield.ts';
 import { Simulation } from '../src/physics/sim.ts';
+import { BUILTIN_HEROES } from '../src/builtin/index.ts';
+import type { BatMode } from '../src/modes/bat.ts';
 import { makeInput, makeEdgeState, updateEdges, setHeadFromYawPitch } from '../src/physics/input.ts';
 const world = new CollisionWorld(); world.ground = HeightField.flat(0);
-const sim = new Simulation(world); sim.setMode('bat'); sim.respawn();
+const sim = new Simulation(world, undefined, BUILTIN_HEROES); sim.setMode('bat'); sim.respawn();
 const input = makeInput(), edges = makeEdgeState();
 const p = sim.player;
 const DT=1/72; let t=0;
 const log = () => { const v=p.vel.length(); const g=THREE.MathUtils.radToDeg(Math.asin(p.vel.y/Math.max(v,1e-6)));
-	console.log(`t=${t.toFixed(2)} v=${v.toFixed(1)} vy=${p.vel.y.toFixed(1)} gamma=${g.toFixed(1)} alpha=${THREE.MathUtils.radToDeg(sim.modes.bat.alpha).toFixed(1)} y=${p.pos.y.toFixed(1)} glide=${sim.modes.bat.gliding}`); };
+	console.log(`t=${t.toFixed(2)} v=${v.toFixed(1)} vy=${p.vel.y.toFixed(1)} gamma=${g.toFixed(1)} alpha=${THREE.MathUtils.radToDeg((sim.modes.bat as BatMode).alpha).toFixed(1)} y=${p.pos.y.toFixed(1)} glide=${(sim.modes.bat as BatMode).gliding}`); };
 if (process.argv[2] === 'drop') {
 	p.pos.set(0,100,0); p.vel.set(0,0,-4);
 	setHeadFromYawPitch(input.head, 0, THREE.MathUtils.degToRad(-5));

@@ -5,8 +5,14 @@ import { CollisionWorld } from '../src/physics/collision.ts';
 import { HeightField } from '../src/physics/heightfield.ts';
 import { Simulation } from '../src/physics/sim.ts';
 import { makeInput, makeEdgeState, updateEdges, setHeadFromYawPitch, type Hand } from '../src/physics/input.ts';
+import { BUILTIN_HEROES } from '../src/builtin/index.ts';
+import type { ODMMode } from '../src/modes/odm.ts';
+import type { SpiderMode } from '../src/modes/spider.ts';
+import type { FlightMode } from '../src/modes/flight.ts';
+import type { BatMode } from '../src/modes/bat.ts';
 
 const DT = 1 / 72;
+const modes = ( sim: Simulation ) => sim.modes as unknown as { odm: ODMMode; spider: SpiderMode; flight: FlightMode; bat: BatMode };
 
 // Мир: плоская земля + стена-небоскрёб на севере (z от -40 до -60, высота 120 м)
 function makeWorld() {
@@ -22,7 +28,7 @@ function makeWorld() {
 
 function makeSim( mode: string ) {
 
-	const sim = new Simulation( makeWorld() );
+	const sim = new Simulation( makeWorld(), undefined, BUILTIN_HEROES );
 	sim.setMode( mode );
 	sim.setSpawn( new THREE.Vector3( 0, 0, 0 ) );
 	sim.respawn();
@@ -102,7 +108,7 @@ test( 'Разведчик: хват — гарпун, рывки руки на �
 
 	} );
 	const p = ctx.sim.player.pos;
-	const hook = ctx.sim.modes.odm.hooks[ 1 ];
+	const hook = modes( ctx.sim ).odm.hooks[ 1 ];
 	assert.equal( hook.state, 'attached' );
 	assert.ok( p.distanceTo( target ) < 4, `долетели до точки, d=${p.distanceTo( target ).toFixed( 2 )}` );
 	assert.ok( maxSpeed > 20 && maxSpeed < 55, `скорость подтяга ${maxSpeed.toFixed( 1 )} м/с` );
@@ -120,11 +126,11 @@ test( 'Разведчик: без рывка трос не тянет, отпу�
 	aimAt( r, p.pos, target );
 	r.grip = 1;
 	run( ctx, 1.5 );
-	assert.equal( ctx.sim.modes.odm.hooks[ 1 ].state, 'attached' );
-	assert.ok( ! ctx.sim.modes.odm.reeling[ 1 ], 'лебёдка не крутит без рывка' );
+	assert.equal( modes( ctx.sim ).odm.hooks[ 1 ].state, 'attached' );
+	assert.ok( ! modes( ctx.sim ).odm.reeling[ 1 ], 'лебёдка не крутит без рывка' );
 	r.grip = 0;
 	run( ctx, 0.1 );
-	assert.equal( ctx.sim.modes.odm.hooks[ 1 ].state, 'idle' );
+	assert.equal( modes( ctx.sim ).odm.hooks[ 1 ].state, 'idle' );
 
 } );
 
@@ -166,7 +172,7 @@ test( 'Разведчик: две руки вместе — летим в точ
 		ctx.input.hands[ 0 ].grip = ctx.input.hands[ 1 ].grip = 1;
 
 	} );
-	assert.ok( ctx.sim.modes.odm.hooks.every( ( h ) => h.attached ), 'оба гарпуна держат' );
+	assert.ok( modes( ctx.sim ).odm.hooks.every( ( h ) => h.attached ), 'оба гарпуна держат' );
 	// руки сведены (run кладёт обе руки в центр тела)
 	run( ctx, 2.5 );
 	const mid = a.clone().add( b ).multiplyScalar( 0.5 );
@@ -197,7 +203,7 @@ test( 'Разведчик: стик в воздухе — газ, стик вб�
 	o.input.move.set( 1, 0 );
 	run( o, 1.2 );
 	assert.ok( o.sim.player.vel.x > 6, `облёт вправо (на восток), vx=${o.sim.player.vel.x.toFixed( 1 )}` );
-	assert.ok( o.sim.modes.odm.hooks[ 1 ].attached );
+	assert.ok( modes( o.sim ).odm.hooks[ 1 ].attached );
 
 } );
 
@@ -219,11 +225,11 @@ test( 'Паутина: маятник — пролетаем под точкой
 		maxSpeed = Math.max( maxSpeed, p.vel.length() );
 
 	} );
-	assert.equal( ctx.sim.modes.spider.hooks[ 1 ].state, 'attached' );
+	assert.equal( modes( ctx.sim ).spider.hooks[ 1 ].state, 'attached' );
 	assert.ok( minY > 1, `не чиркаем по земле, minY=${minY.toFixed( 1 )}` );
 	assert.ok( maxSpeed > 25, `разгон на дуге ${maxSpeed.toFixed( 1 )} м/с` );
 	// длина нити не превышена
-	const hook = ctx.sim.modes.spider.hooks[ 1 ];
+	const hook = modes( ctx.sim ).spider.hooks[ 1 ];
 	assert.ok( p.pos.distanceTo( hook.anchor ) <= hook.length + 0.05 );
 
 } );
@@ -238,7 +244,7 @@ test( 'Паутина: автодоводка находит стену, есл�
 	r.aim.set( 0, 2.3, - 1 ).normalize();
 	r.trigger = 1;
 	run( ctx, 0.6 );
-	assert.notEqual( ctx.sim.modes.spider.hooks[ 1 ].state, 'missed' );
+	assert.notEqual( modes( ctx.sim ).spider.hooks[ 1 ].state, 'missed' );
 
 } );
 
@@ -275,7 +281,7 @@ test( 'Ночной страж: планирование — аэродинам�
 	run( ctx, 10 );
 	const ratio = ( z0 - p.pos.z ) / ( y0 - p.pos.y );
 	const v = p.vel.length();
-	assert.ok( ctx.sim.modes.bat.gliding );
+	assert.ok( modes( ctx.sim ).bat.gliding );
 	assert.ok( ratio > 5 && ratio < 10, `качество ${ratio.toFixed( 2 )}` );
 	assert.ok( v > 18 && v < 45, `скорость ${v.toFixed( 1 )}` );
 
@@ -324,7 +330,7 @@ test( 'Ночной страж: держал курок — отпустил и 
 
 	const ctx = makeSim( 'bat' );
 	const p = ctx.sim.player;
-	const bat = ctx.sim.modes.bat;
+	const bat = modes( ctx.sim ).bat;
 	const target = new THREE.Vector3( 0, 50, - 40 );
 	const r = ctx.input.hands[ 1 ];
 	aimAt( r, p.pos, target );
@@ -344,10 +350,10 @@ test( 'Ночной страж: держал курок — отпустил и 
 	run( c2, 0.1 );
 	r2.trigger = 0;
 	run( c2, 0.8 );
-	assert.equal( c2.sim.modes.bat.hook.state, 'attached', 'после тапа тянет сам' );
+	assert.equal( modes( c2.sim ).bat.hook.state, 'attached', 'после тапа тянет сам' );
 	r2.trigger = 1;
 	run( c2, 0.05 );
-	assert.equal( c2.sim.modes.bat.hook.state, 'idle', 'повторное нажатие отцепляет' );
+	assert.equal( modes( c2.sim ).bat.hook.state, 'idle', 'повторное нажатие отцепляет' );
 
 } );
 
@@ -359,7 +365,7 @@ function crawlSim( mode: string ) {
 	const box = new THREE.BoxGeometry( 40, 12, 20 );
 	box.translate( 0, 6, - 20 );
 	world.addStaticGeometry( box );
-	const sim = new Simulation( world );
+	const sim = new Simulation( world, undefined, BUILTIN_HEROES );
 	sim.setMode( mode );
 	sim.setSpawn( new THREE.Vector3( 0, 0, - 9.2 ) ); // вплотную к стене
 	sim.respawn();
@@ -465,7 +471,7 @@ test( 'Ночной страж в VR: крюкомёт берём с пояса,
 
 	const { BELT, beltPoint } = await import( '../src/physics/bodyPose.ts' );
 	const ctx = makeSim( 'bat' );
-	const bat = ctx.sim.modes.bat;
+	const bat = modes( ctx.sim ).bat;
 	bat.autoDraw = false;
 	const p = ctx.sim.player;
 	const r = ctx.input.hands[ 1 ];
@@ -579,7 +585,7 @@ test( 'Ночной страж: шагнул с крыши и раскрыл п�
 	run( ctx, 0.4 );
 	ctx.input.hands[ 0 ].grip = ctx.input.hands[ 1 ].grip = 1;
 	run( ctx, 2 );
-	assert.ok( ctx.sim.modes.bat.gliding );
+	assert.ok( modes( ctx.sim ).bat.gliding );
 	assert.ok( p.vel.y > - 6, `снижение ${p.vel.y.toFixed( 1 )} м/с` );
 	assert.ok( Math.hypot( p.vel.x, p.vel.z ) > 10, `летим вперёд ${Math.hypot( p.vel.x, p.vel.z ).toFixed( 1 )} м/с` );
 	assert.ok( p.pos.y > 85, `потеряли мало высоты: y=${p.pos.y.toFixed( 1 )}` );
@@ -606,7 +612,7 @@ test( 'Ночной страж: руки широко в стороны (без 
 
 	}
 
-	assert.ok( ctx.sim.modes.bat.gliding, 'плащ раскрыт' );
+	assert.ok( modes( ctx.sim ).bat.gliding, 'плащ раскрыт' );
 
 } );
 
@@ -614,7 +620,7 @@ test( 'Паутина: длина нити из настроек — длинн�
 
 	// стена-небоскрёб на z = -40; целимся высоко — якорь далеко
 	const ctx = makeSim( 'spider' );
-	const spider = ctx.sim.modes.spider;
+	const spider = modes( ctx.sim ).spider;
 	spider.maxLen = 20;
 	const p = ctx.sim.player;
 	p.pos.set( 0, 30, 0 );
@@ -630,10 +636,10 @@ test( 'Паутина: длина нити из настроек — длинн�
 
 	// дальность 30 м: до стены 40 м — промах
 	const c2 = makeSim( 'spider' );
-	c2.sim.modes.spider.range = 30;
+	modes( c2.sim ).spider.range = 30;
 	const R2 = c2.input.hands[ 1 ];
 	R2.trigger = 1;
 	run( c2, 0.6, () => aimAt( R2, c2.sim.player.pos, new THREE.Vector3( 0, 20, - 40 ) ) );
-	assert.notEqual( c2.sim.modes.spider.hooks[ 1 ].state, 'attached', 'дальше дальности не цепляется' );
+	assert.notEqual( modes( c2.sim ).spider.hooks[ 1 ].state, 'attached', 'дальше дальности не цепляется' );
 
 } );

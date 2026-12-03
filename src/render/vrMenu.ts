@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { colors, alpha, font, icon, shape, parseHints, drawHints, type Colors } from '../ui/m3.ts';
-import { HEROES } from '../modes/heroes.ts';
 import type { Input } from '../physics/input.ts';
 
 // Элемент меню в пикселях canvas: кнопка (id), полоска значения (bar), подпись (text: true) или образец цвета (swatch)
@@ -35,6 +34,8 @@ export interface MenuState {
 	worldTitle?: string;
 	loading?: boolean;
 	maps?: { id: string; title: string }[];
+	heroes?: { id: string; name: string; icon: string }[];
+	spawns?: { id: string; label: string; icon: string }[];
 	modActions?: { id: string; label: string; icon?: string; key?: string }[];
 	mods?: { id: string; title: string; enabled: boolean }[];
 	safeMode?: boolean;
@@ -57,14 +58,15 @@ const _s = new THREE.Vector3();
 
 // Иконки Material Symbols у кнопок меню
 const ICON_OF: Record<string, string> = {
-	'spawn:car': 'directions_car', 'spawn:manual': 'directions_car', 'spawn:flycar': 'flight_takeoff', 'spawn:heli': 'toys_fan', 'spawn:plane': 'flight_takeoff',
-	'spawn:plane-air': 'flight', 'spawn:ufo': 'public', 'exit-vehicle': 'logout', recenter: 'airline_seat_recline_normal',
+	'exit-vehicle': 'logout', recenter: 'airline_seat_recline_normal',
 	respawn: 'restart_alt', comfort: 'visibility', 'clear-vehicles': 'delete_sweep', 'page:settings': 'settings', 'page:maps': 'map', 'page:mods': 'hub',
 	'exit-vr': 'logout', 'exit-pc': 'logout', close: 'play_arrow', 'page:main': 'arrow_back', 'page:areas': 'palette', 'area-reset': 'restart_alt',
 	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest',
-	'mode:odm': 'swords', 'mode:spider': 'hub', 'mode:flight': 'rocket_launch', 'mode:bat': 'paragliding', 'map:test': 'location_city',
+	'map:test': 'location_city', 'page:heroes': 'expand_more', 'page:vehicles': 'expand_more',
 };
-const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды' };
+const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды', heroes: 'Герои', vehicles: 'Транспорт' };
+const HERO_ROW = 5;
+const SPAWN_ROWS = 8;
 
 // Шрифт под ширину: длинная подпись становится мельче, а не сплющивается
 function fit( c: CanvasRenderingContext2D, text: string, maxW: number, px: number, weight: number ) {
@@ -160,10 +162,10 @@ export class VRMenu {
 	// Поставить панель перед глазами (в мировых координатах)
 	// Поставить панель перед глазами. headPos/headYaw — в системе frame (матрица rig: кабина транспорта
 	// или комната игрока). Так в перевёрнутом самолёте меню не вверх ногами, а ровно перед лицом.
-	show( headPos: THREE.Vector3, headYaw: number, state: MenuState, frame: THREE.Matrix4 | null = null ) {
+	show( headPos: THREE.Vector3, headYaw: number, state: MenuState, frame: THREE.Matrix4 | null = null, page = 'main' ) {
 
 		this.open = true;
-		this.page = 'main';
+		this.page = page;
 		this.group.visible = this.pointerGroup.visible = true;
 		const fx = - Math.sin( headYaw ), fz = - Math.cos( headYaw );
 		this.group.position.set( headPos.x + fx * 0.8, headPos.y - 0.12, headPos.z + fz * 0.8 );
@@ -262,6 +264,32 @@ export class VRMenu {
 
 		}
 
+		const pairs = ( items: RowItem[] ) => {
+
+			const list = items.slice( 0, 14 );
+			for ( let i = 0; i < list.length; i += 2 ) row( 124 + ( i / 2 ) * 72, list.slice( i, i + 2 ).concat( i + 1 >= list.length && list.length % 2 ? [ { spacer: true } ] : [] ), 62 );
+			row( 650, [ { id: 'page:main', label: 'Назад' }, { id: 'close', label: 'Продолжить', primary: true } ], 72 );
+			this.buttons = B.filter( ( b ) => ! b.spacer );
+
+		};
+
+		const heroItem = ( h: { id: string; name: string; icon: string } ): RowItem => ( { id: 'mode:' + h.id, label: h.name, icon: h.icon, active: s.mode === h.id } );
+		const spawnItem = ( v: { id: string; label: string; icon: string } ): RowItem => ( { id: 'spawn:' + v.id, label: v.label, icon: v.icon } );
+
+		if ( this.page === 'heroes' ) {
+
+			pairs( ( s.heroes || [] ).map( heroItem ) );
+			return;
+
+		}
+
+		if ( this.page === 'vehicles' ) {
+
+			pairs( ( s.spawns || [] ).map( spawnItem ) );
+			return;
+
+		}
+
 		if ( this.page === 'mods' ) {
 
 			const acts = ( s.modActions || [] ).slice( 0, 6 );
@@ -301,9 +329,10 @@ export class VRMenu {
 		}
 
 		// Режимы (персонажи) в VR выбираются на запястье, здесь — только на ПК
-		if ( ! s.vr ) row( 104, [
-			...Object.entries( HEROES ).map( ( [ mode, h ] ) => ( { id: 'mode:' + mode, label: h.name, active: s.mode === mode } ) ),
-		], 60 );
+		const heroes = s.heroes || [];
+		if ( ! s.vr ) row( 104, heroes.length > HERO_ROW
+			? [ ...heroes.slice( 0, HERO_ROW - 1 ).map( heroItem ), { id: 'page:heroes', label: 'Ещё', active: heroes.slice( HERO_ROW - 1 ).some( ( h ) => h.id === s.mode ) } ]
+			: heroes.map( heroItem ), 60 );
 		if ( s.seated ) {
 
 			row( 232, [
@@ -313,17 +342,13 @@ export class VRMenu {
 
 		} else {
 
-			row( 232, [
-				{ id: 'spawn:car', label: 'Машина' },
-				{ id: 'spawn:manual', label: 'Механика' },
-				{ id: 'spawn:flycar', label: 'Аэромобиль' },
-				{ id: 'spawn:heli', label: 'Вертолёт' },
-			], 62 );
-			row( 304, [
-				{ id: 'spawn:plane', label: 'Самолёт: взлёт' },
-				{ id: 'spawn:plane-air', label: 'Самолёт: в небе' },
-				{ id: 'spawn:ufo', label: 'НЛО' },
-			], 62 );
+			const spawns = s.spawns || [];
+			const items: RowItem[] = spawns.length > SPAWN_ROWS
+				? [ ...spawns.slice( 0, SPAWN_ROWS - 1 ).map( spawnItem ), { id: 'page:vehicles', label: 'Весь транспорт' } ]
+				: spawns.map( spawnItem );
+			const first = Math.ceil( items.length / 2 );
+			if ( items.length ) row( 232, items.slice( 0, first ), 62 );
+			if ( items.length > first ) row( 304, items.slice( first ), 62 );
 
 		}
 
@@ -383,6 +408,14 @@ export class VRMenu {
 		} else if ( this.page === 'maps' ) {
 
 			label( s.loading ? 'Карта загружается' : 'Новые карты добавляются на странице игры', 96 );
+
+		} else if ( this.page === 'heroes' ) {
+
+			label( s.vr ? 'Герой выбирается и на запястье' : 'Клавиши 1-9 выбирают героя по порядку', 96 );
+
+		} else if ( this.page === 'vehicles' ) {
+
+			label( 'Транспорт появится рядом, сразу садишься', 96 );
 
 		} else if ( this.page === 'mods' ) {
 

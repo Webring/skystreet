@@ -5,6 +5,7 @@
 //   car          — руль машины
 import * as THREE from 'three';
 import { HandModel } from '../src/render/handModel.ts';
+import { BUILTIN_HEROES } from '../src/builtin/index.ts';
 import { Belt } from '../src/render/belt.ts';
 import { buildPlane } from '../src/vehicles/planeModel.ts';
 
@@ -30,7 +31,7 @@ function hand( side: number, mode: string ) {
 
 	const h = new HandModel( side );
 	h.root.visible = true;
-	h.setMode( mode );
+	h.setLook( BUILTIN_HEROES.find( ( b ) => b.id === mode )!.look );
 	h.update( 1, { trigger: 0, grip: 1, indexTouch: true, thumbTouch: true } );
 	scene.add( h.root );
 	return h;

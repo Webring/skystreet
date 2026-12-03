@@ -731,7 +731,7 @@ export class GrassField {
 
 			pos.push( ...g.attributes.position.array );
 			uv.push( ...g.attributes.uv.array );
-			idx.push( ...Array.from( g.index!.array, ( i ) => i + base ) );
+			idx.push( ...Array.from( g.index!.array, ( i: number ) => i + base ) );
 			base += g.attributes.position.count;
 
 		}

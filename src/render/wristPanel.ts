@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { colors, alpha, font, icon, shape, parseHints, drawHints } from '../ui/m3.ts';
-import { HEROES } from '../modes/heroes.ts';
 
 const W = 768, H = 480;
 const _tip = new THREE.Vector3();
@@ -8,10 +7,10 @@ const _n = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _to = new THREE.Vector3();
 
-const MODES = Object.entries( HEROES ).map( ( [ mode, h ] ) => ( { id: 'mode:' + mode, label: h.name, mode, icon: h.icon } ) );
+const HERO_ROW = 5;
 
 // Кнопка на экране (в пикселях canvas); mode — у кнопок выбора героя
-interface WristButton { id: string; label: string; icon: string; mode?: string; x: number; y: number; w: number; h: number }
+interface WristButton { id: string; label: string; icon: string; mode?: string; group?: boolean; x: number; y: number; w: number; h: number }
 // Что показать: режим, скорость (км/ч), высота (м), газ 0..1, состояние и подсказка
 export interface WristInfo { mode?: string; speed?: number; alt?: number; gas?: number; state?: string; hint?: string }
 
@@ -33,6 +32,7 @@ export class WristPanel {
 	flash: string | null;
 	lastKey: string;
 	buttons: WristButton[];
+	hidden: Set<string>;
 
 	constructor() {
 
@@ -57,10 +57,25 @@ export class WristPanel {
 		this.cooldown = 0;
 		this.flash = null;
 		this.lastKey = '';
-		// режимы — группа соединённых кнопок (зазор 4 пикс.), меню — расширенная плавающая кнопка
-		const bw = ( W - 24 * 2 - 4 * 3 ) / 4;
-		this.buttons = MODES.map( ( m, i ) => ( { ...m, x: 24 + i * ( bw + 4 ), y: 20, w: bw, h: 112 } ) );
+		this.buttons = [];
+		this.hidden = new Set();
+		this.setHeroes( [] );
+
+	}
+
+	// режимы — группа соединённых кнопок (зазор 4 пикс.), меню — расширенная плавающая кнопка
+	setHeroes( heroes: { id: string; name: string; icon: string }[] ) {
+
+		const list = heroes.length > HERO_ROW
+			? [ ...heroes.slice( 0, HERO_ROW - 1 ).map( ( h ) => ( { id: 'mode:' + h.id, label: h.name, mode: h.id, icon: h.icon } ) ), { id: 'heroes', label: 'Ещё', icon: 'expand_more' } ]
+			: heroes.map( ( h ) => ( { id: 'mode:' + h.id, label: h.name, mode: h.id, icon: h.icon } ) );
+		this.hidden = new Set( heroes.length > HERO_ROW ? heroes.slice( HERO_ROW - 1 ).map( ( h ) => h.id ) : [] );
+		const n = Math.max( 1, list.length );
+		const bw = ( W - 24 * 2 - 4 * ( n - 1 ) ) / n;
+		this.buttons = list.map( ( m, i ) => ( { ...m, group: true, x: 24 + i * ( bw + 4 ), y: 20, w: bw, h: 112 } ) );
 		this.buttons.push( { id: 'menu', label: 'Меню', icon: 'menu', x: W - 24 - 236, y: H - 20 - 104, w: 236, h: 104 } );
+		this.hover = null;
+		this.lastKey = '';
 
 	}
 
@@ -85,14 +100,14 @@ export class WristPanel {
 		c.textBaseline = 'middle';
 
 		// режимы: внешние углы группы крупные, внутренние мелкие; выбранный — основной цвет и полное скругление
-		const modes = this.buttons.filter( ( b ) => b.mode );
+		const modes = this.buttons.filter( ( b ) => b.group );
 		// один размер подписи на всю группу — по самой длинной
 		let fs = 30;
 		font( c, fs, 700 );
 		while ( fs > 20 && modes.some( ( b ) => c.measureText( b.label ).width > b.w - 20 ) ) font( c, -- fs, 700 );
 		modes.forEach( ( b, i ) => {
 
-			const active = b.mode === this.mode, hover = this.hover === b, flash = this.flash === b.id;
+			const active = b.mode === this.mode || ( b.id === 'heroes' && this.hidden.has( this.mode ) ), hover = this.hover === b, flash = this.flash === b.id;
 			const big = b.h / 2, small = 14;
 			let r: number | number[] = [ i === 0 ? big : small, i === modes.length - 1 ? big : small, i === modes.length - 1 ? big : small, i === 0 ? big : small ];
 			if ( active || flash ) r = 40;

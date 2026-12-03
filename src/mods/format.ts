@@ -1,7 +1,7 @@
 // Формат пользовательских модов .flymod (версия 1) — общие правила для игры (браузер) и скриптов (Bun).
 
 export const FORMAT = 'flymod';
-export const VERSION = 1;
+export const VERSION = 2;
 export const MANIFEST = 'manifest.json';
 export const ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 

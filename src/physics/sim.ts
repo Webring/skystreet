@@ -1,21 +1,22 @@
 import * as THREE from 'three';
 import { CFG, type Config } from '../config.ts';
-import { ODMMode } from '../modes/odm.ts';
-import { SpiderMode } from '../modes/spider.ts';
-import { FlightMode } from '../modes/flight.ts';
-import { BatMode } from '../modes/bat.ts';
 import { WallCrawl } from './wallCrawl.ts';
 import type { CollisionWorld } from './collision.ts';
 import type { Input } from './input.ts';
 import type { Mode } from '../modes/mode.ts';
-import type { HeroId } from '../modes/heroes.ts';
+
+export interface ModeSource {
+	id: string;
+	name: string;
+	create( cfg: Config ): Mode;
+}
 
 // События симуляции (звук, вибрация, подсказки): имя → данные
 export interface SimEvents {
 	impact: { speed: number };
 	jump: object;
 	respawn: object;
-	mode: { name: HeroId };
+	mode: { name: string };
 	fire: { hand: number; kind: 'odm' | 'web' | 'grapple' };
 	miss: { hand: number };
 	attach: { hand: number; point: THREE.Vector3 };
@@ -60,8 +61,6 @@ export class Player {
 
 }
 
-export const MODE_ORDER: HeroId[] = [ 'odm', 'spider', 'flight', 'bat' ];
-
 const _acc = new THREE.Vector3();
 const _wish = new THREE.Vector3();
 const _feet = new THREE.Vector3();
@@ -74,8 +73,9 @@ export class Simulation {
 	world: CollisionWorld;
 	cfg: Config;
 	player: Player;
-	modes: { odm: ODMMode; spider: SpiderMode; flight: FlightMode; bat: BatMode };
-	modeName: HeroId;
+	modes: Record<string, Mode>;
+	order: string[];
+	modeName: string;
 	mode: Mode;
 	spawn: THREE.Vector3;
 	listeners: SimListener[];
@@ -84,19 +84,17 @@ export class Simulation {
 	crawl: WallCrawl;
 	_onContact: ( n: THREE.Vector3 ) => void;
 
-	constructor( world: CollisionWorld, cfg: Config = CFG ) {
+	constructor( world: CollisionWorld, cfg: Config = CFG, heroes: readonly ModeSource[] = [] ) {
 
+		if ( ! heroes.length ) throw new Error( 'Simulation: нужен хотя бы один герой' );
 		this.world = world;
 		this.cfg = cfg;
 		this.player = new Player();
-		this.modes = {
-			odm: new ODMMode( cfg ),
-			spider: new SpiderMode( cfg ),
-			flight: new FlightMode( cfg ),
-			bat: new BatMode( cfg ),
-		};
-		this.modeName = 'odm';
-		this.mode = this.modes.odm;
+		this.modes = {};
+		this.order = [];
+		for ( const h of heroes ) this.addHero( h );
+		this.modeName = this.order[ 0 ];
+		this.mode = this.modes[ this.modeName ];
 		this.spawn = new THREE.Vector3(); // точка появления (ступни)
 		this.listeners = [];
 		this.time = 0;
@@ -137,23 +135,51 @@ export class Simulation {
 
 	}
 
+	addHero( h: ModeSource ) {
+
+		if ( this.modes[ h.id ] ) throw new Error( `герой «${h.id}» уже есть` );
+		const mode = h.create( this.cfg );
+		mode.name = h.id;
+		mode.label = h.name;
+		this.modes[ h.id ] = mode;
+		this.order.push( h.id );
+		return mode;
+
+	}
+
+	removeHero( id: string ) {
+
+		if ( ! this.modes[ id ] ) return;
+		if ( id === this.modeName ) {
+
+			const next = this.order.find( ( k ) => k !== id );
+			if ( ! next ) throw new Error( 'нельзя убрать последнего героя' );
+			this.setMode( next );
+
+		}
+
+		delete this.modes[ id ];
+		this.order = this.order.filter( ( k ) => k !== id );
+
+	}
+
 	// name — из настроек или меню, поэтому строка: неизвестный режим пропускаем
 	setMode( name: string ) {
 
-		if ( ! this.modes[ name as HeroId ] || name === this.modeName ) return;
+		if ( ! this.modes[ name ] || name === this.modeName ) return;
 		this.crawl.stop( this, 'mode' );
 		this.mode.exit( this );
-		this.modeName = name as HeroId;
-		this.mode = this.modes[ name as HeroId ];
+		this.modeName = name;
+		this.mode = this.modes[ name ];
 		this.mode.enter( this );
-		this.emit( 'mode', { name: name as HeroId } );
+		this.emit( 'mode', { name } );
 
 	}
 
 	nextMode() {
 
-		const i = MODE_ORDER.indexOf( this.modeName );
-		this.setMode( MODE_ORDER[ ( i + 1 ) % MODE_ORDER.length ] );
+		const i = this.order.indexOf( this.modeName );
+		this.setMode( this.order[ ( i + 1 ) % this.order.length ] );
 
 	}
 

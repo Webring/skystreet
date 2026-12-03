@@ -21,13 +21,18 @@ const FINGERS = [
 ];
 const CURL = [ 1.3, 1.6, 1.1 ]; // углы суставов при сжатом кулаке, рад
 
-const GLOVES: Record<string, { glove: number; cuff: number }> = {
-	odm: { glove: 0x5b4632, cuff: 0x6d737b },
-	spider: { glove: 0xb3202b, cuff: 0x7a1219 },
-	flight: { glove: 0x2b4fa0, cuff: 0xb8c0cc },
-	bat: { glove: 0x1b1b20, cuff: 0x34343c },
-	vehicle: { glove: 0x2d3138, cuff: 0x6d737b },
-};
+export type GadgetName = 'odm' | 'bat' | 'spider' | 'flight';
+
+export interface HandLook {
+	glove: number;
+	cuff: number;
+	gadget: GadgetName | null;
+}
+
+export const VEHICLE_LOOK: HandLook = { glove: 0x2d3138, cuff: 0x6d737b, gadget: null };
+
+const GRIPPED: Record<GadgetName, boolean> = { odm: true, bat: true, spider: false, flight: false };
+export const GADGETS = Object.keys( GRIPPED ) as GadgetName[];
 
 function segment( len: number, r: number, mat: THREE.Material ) {
 
@@ -61,7 +66,7 @@ export class HandModel {
 	gunHeld: boolean;
 	curl: number[];
 	thumbUp: number;
-	mode: string; // режим героя или 'vehicle'
+	gadget: GadgetName | null;
 	holdMin: number;
 
 	constructor( side: number ) {
@@ -76,8 +81,8 @@ export class HandModel {
 		this.root.add( this.pose );
 		this.root.visible = false;
 
-		this.gloveMat = lambert( GLOVES.odm.glove );
-		this.cuffMat = lambert( GLOVES.odm.cuff );
+		this.gloveMat = lambert( VEHICLE_LOOK.glove );
+		this.cuffMat = lambert( VEHICLE_LOOK.cuff );
 
 		const palm = new THREE.Mesh( new RoundedBoxGeometry( 0.086, 0.03, 0.095, 2, 0.012 ), this.gloveMat );
 		this.pose.add( palm );
@@ -157,18 +162,18 @@ export class HandModel {
 
 		this.curl = [ 0.2, 0.2, 0.2, 0.2 ];
 		this.thumbUp = 0;
-		this.mode = 'odm';
+		this.gadget = null;
 		this.holdMin = 0;
-		this.setMode( 'odm' );
+		this.setLook( VEHICLE_LOOK );
 
 	}
 
-	setMode( name: string ) {
+	setLook( look: HandLook ) {
 
-		this.mode = name;
-		const c = GLOVES[ name ] || GLOVES.odm;
-		this.gloveMat.color.set( c.glove );
-		this.cuffMat.color.set( c.cuff );
+		if ( look.gadget !== null && ! ( look.gadget in this.gadgets ) ) throw new Error( `нет гаджета «${look.gadget}»: есть ${Object.keys( this.gadgets ).join( ', ' )}` );
+		this.gadget = look.gadget;
+		this.gloveMat.color.set( look.glove );
+		this.cuffMat.color.set( look.cuff );
 		this.updateGadgets();
 
 	}
@@ -194,16 +199,16 @@ export class HandModel {
 
 	updateGadgets() {
 
-		for ( const [ k, g ] of Object.entries( this.gadgets ) ) g.group.visible = k === this.mode && ( k !== 'bat' || this.gunHeld );
+		for ( const [ k, g ] of Object.entries( this.gadgets ) ) g.group.visible = k === this.gadget && ( k !== 'bat' || this.gunHeld );
 		// с устройством в руке пальцы не раскрываются полностью
-		this.holdMin = this.mode === 'odm' || ( this.mode === 'bat' && this.gunHeld ) ? 0.5 : 0;
+		this.holdMin = this.gadget && GRIPPED[ this.gadget ] && this.gadgets[ this.gadget ].group.visible ? 0.5 : 0;
 
 	}
 
 	// Откуда вылетает трос/паутина этой руки (в мире)
 	muzzleWorld( out: THREE.Vector3 ) {
 
-		const g = this.gadgets[ this.mode as keyof HandModel[ 'gadgets' ] ] as Gadget | undefined;
+		const g: Gadget | null = this.gadget ? this.gadgets[ this.gadget ] : null;
 		if ( g && g.group.visible ) return g.muzzle.getWorldPosition( out );
 		return this.root.getWorldPosition( out );
 

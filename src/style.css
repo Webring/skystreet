@@ -270,7 +270,7 @@ html, body {
 
 /* ---------- Карты и моды: карточки ---------- */
 .map-list { display: flex; flex-direction: column; gap: 4px; }
-#map-add, #mod-add { margin-top: 16px; } /* отделяем «Добавить» от списка */
+#map-add, #mod-add, #mods-builtin { margin-top: 16px; } /* отделяем «Добавить» от списка */
 .map-card.mod-off { opacity: 0.72; }
 .mod-warn {
 	display: flex;
@@ -383,10 +383,10 @@ html, body {
 .expander .body { padding: 4px 20px 20px; display: flex; flex-direction: column; gap: 16px; --slider-gap-color: var(--md-sys-color-surface-container); }
 
 /* ---------- Персонаж: группа соединённых кнопок ---------- */
-.connected { display: flex; gap: 2px; }
+.connected { display: flex; flex-wrap: wrap; gap: 2px; }
 .connected .seg {
 	flex: 1 1 0;
-	min-width: 0;
+	min-width: 72px;
 	display: flex;
 	flex-direction: column;
 	align-items: center;

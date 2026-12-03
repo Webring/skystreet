@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import * as THREE from 'three';
 import { CollisionWorld } from '../src/physics/collision.ts';
 import { Simulation } from '../src/physics/sim.ts';
+import { BUILTIN_HEROES } from '../src/builtin/index.ts';
 import { makeInput, makeEdgeState, updateEdges } from '../src/physics/input.ts';
 import { buildBuildingGeometry } from '../src/world/buildings.ts';
 import { prepareOsmBuildings, osmHeightField, readPackageData } from '../src/world/osmWorld.ts';
@@ -33,7 +34,7 @@ for ( const file of files ) test( `карта ${file}: геометрия соб
 	const sb = data.spawn.building >= 0 ? blds[ data.spawn.building ] : null;
 	if ( data.spawn.building >= 0 ) assert.ok( sb, 'здание старта есть в слое buildings' );
 	const top = sb ? sb.top : hf.at( data.spawn.x, data.spawn.z );
-	const sim = new Simulation( world );
+	const sim = new Simulation( world, undefined, BUILTIN_HEROES );
 	sim.setSpawn( new THREE.Vector3( data.spawn.x, top + 0.05, data.spawn.z ) );
 	sim.respawn();
 	const input = makeInput(), edges = makeEdgeState();

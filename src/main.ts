@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { CFG } from './config.ts';
-import { Simulation, MODE_ORDER, type SimEventArgs } from './physics/sim.ts';
+import { Simulation, type SimEventArgs } from './physics/sim.ts';
 import { makeInput, makeEdgeState, updateEdges, type Input } from './physics/input.ts';
 import { XRInput } from './app/xrInput.ts';
 import { Rumble } from './app/rumble.ts';
 import { DesktopInput } from './app/desktopInput.ts';
 import { createSky } from './render/sky.ts';
 import { Cable } from './render/cables.ts';
-import { HandModel } from './render/handModel.ts';
+import { HandModel, VEHICLE_LOOK } from './render/handModel.ts';
 import { Cape } from './render/cape.ts';
 import { Banner } from './render/hud.ts';
 import { WristPanel } from './render/wristPanel.ts';
@@ -23,18 +23,14 @@ import { formatKeyLabel } from './mods/api.ts';
 import { downloadMod } from './mods/store.ts';
 import type { ModManifest } from './mods/format.ts';
 import { VehicleManager } from './vehicles/manager.ts';
-import type { Vehicle, VehicleKind } from './vehicles/vehicles.ts';
-import type { AeroPhysics, FlyCarPhysics, HeliPhysics } from './vehicles/physics.ts';
-import type { BatMode } from './modes/bat.ts';
-import type { HeroId } from './modes/heroes.ts';
-import type { ODMMode } from './modes/odm.ts';
-import type { Hook } from './physics/hook.ts';
+import type { Vehicle, VehicleFx } from './vehicles/vehicles.ts';
+import { BUILTIN_MODS } from './builtin/index.ts';
+import { spawnsOf, type HeroDef, type HeroFrame, type HeroGear, type VehicleDef } from './content/types.ts';
 import type { GameWorld } from './world/world.ts';
 import type { MapSummary } from './world/flymap/store.ts';
 import type { WristInfo } from './render/wristPanel.ts';
 import type { MenuState } from './render/vrMenu.ts';
 import type { Manifest } from './world/flymap/format.ts';
-import { VEHICLE_HINTS } from './vehicles/vehicles.ts';
 import { AREA_TYPES } from './world/landcover.ts';
 import { VRMenu, AREA_LABELS } from './render/vrMenu.ts';
 import { ActionWheel } from './render/actionWheel.ts';
@@ -170,27 +166,7 @@ const ui = {
 	modAdd: $<HTMLDetailsElement>( 'mod-add' ), modUrl: $<HTMLInputElement>( 'mod-url' ),
 };
 
-const MODE_HINTS: Record<'vr' | 'pc', Record<string, string>> = {
-	vr: {
-		odm: 'Хват — гарпун · рывок руки на себя — бросок · стик — газ · клик стика — рывок',
-		spider: 'Курок — паутина · Хват — подтянуться · Хват у стены — ползти · A — прыжок',
-		flight: 'Курок — лететь, куда указывает рука · A — форсаж · Хват у стены — лазать',
-		bat: 'Хват у правого бедра — взять крюк · Курок — выстрел · Оба хвата или руки в стороны — плащ',
-	},
-	pc: {
-		odm: 'ЛКМ/ПКМ — гарпуны · Shift — тянуть тросы · WASD — газ · C — рывок',
-		spider: 'ЛКМ/ПКМ — паутина · Shift — подтянуться, у стены — ползти · Пробел — прыжок',
-		flight: 'ЛКМ — лететь по прицелу · Пробел — форсаж · Shift у стены — лазать',
-		bat: 'ЛКМ — крюк · Shift в воздухе — плащ, у стены — лазать · A/D — крен',
-	},
-};
-
-const CABLE_STYLE: Record<string, { color: number; tipColor: number; radius: number }> = {
-	odm: { color: 0x2b2b2b, tipColor: 0xc0c6cc, radius: 0.012 },
-	spider: { color: 0xf4f4f4, tipColor: 0xffffff, radius: 0.02 },
-	bat: { color: 0x111114, tipColor: 0x55555c, radius: 0.012 },
-	flight: { color: 0x000000, tipColor: 0x000000, radius: 0.01 },
-};
+const DEFAULT_CABLE = { color: 0x2b2b2b, tipColor: 0xc0c6cc, radius: 0.012 };
 
 // ---------- Рендер ----------
 const renderer = new THREE.WebGLRenderer( { antialias: true, powerPreference: 'high-performance' } );
@@ -292,6 +268,7 @@ const modManager = new ModManager( {
 
 	},
 	getGame: () => window.__game,
+	prefs: { get: ( k ) => store.get( k ), set: ( k, v ) => store.set( k, v ) },
 	onModsChange: () => {
 
 		refreshMods();
@@ -299,7 +276,95 @@ const modManager = new ModManager( {
 		if ( menu.open ) menu.setState( menuState() );
 
 	},
+}, BUILTIN_MODS );
+
+function hero( id: string ): HeroDef {
+
+	const h = modManager.heroes.get( id );
+	if ( ! h ) throw new Error( `нет героя «${id}»` );
+	return h;
+
+}
+
+function vehicleDef( kind: string ): VehicleDef {
+
+	const d = modManager.vehicles.get( kind );
+	if ( ! d ) throw new Error( `нет транспорта «${kind}»` );
+	return d;
+
+}
+
+const side = () => renderer.xr.isPresenting ? 'vr' : 'pc';
+const heroHint = ( pc = ! renderer.xr.isPresenting ) => hero( sim!.modeName ).hints[ pc ? 'pc' : 'vr' ];
+const vehicleHint = ( v: Vehicle, pc = ! renderer.xr.isPresenting ) => vehicleDef( v.kind ).hints[ pc ? 'pc' : 'vr' ];
+
+const vehicleFx: VehicleFx = {
+	banner: ( title, subtitle, seconds ) => banner.show( title, subtitle, seconds ),
+	click: ( freq, dur, gain ) => audio.click( freq, dur, gain ),
+	burst: ( opts ) => audio.burst( opts ),
+	kick: ( s, v ) => rumble.kick( s, v ),
+	both: ( v ) => rumble.both( v ),
+};
+
+const NO_GEAR: HeroGear = { belt: null, holsterGun: false, holsterGlow: false, gunHand: - 1, cape: false, gas: false, leftLed: null };
+const gear: HeroGear = { ...NO_GEAR };
+let frameDt = 0;
+const heroCtx = (): HeroFrame => ( {
+	dt: frameDt,
+	vr: renderer.xr.isPresenting,
+	seated: !! seated,
+	sim: sim!,
+	mode: sim!.mode,
+	input,
+	world: world!,
+	hands,
+	belt,
+	haptic: ( s, v, ms ) => xrInput.haptic( s, v, ms ),
 } );
+
+function syncHeroes() {
+
+	const list = modManager.heroes.list();
+	if ( sim ) {
+
+		for ( const id of [ ...sim.order ] ) if ( ! modManager.heroes.has( id ) ) sim.removeHero( id );
+		for ( const h of list ) if ( ! sim.modes[ h.id ] ) {
+
+			sim.addHero( h );
+			h.settings?.( sim.modes[ h.id ], settings );
+
+		}
+
+		sim.order = list.map( ( h ) => h.id ).filter( ( id ) => sim!.modes[ id ] );
+
+	}
+
+	renderHeroes();
+	wrist.setHeroes( list );
+	if ( menu.open && sim ) menu.setState( menuState() );
+
+}
+
+function syncVehicles() {
+
+	if ( vehicles ) {
+
+		const kinds = new Set( vehicles.list.map( ( v ) => v.kind ) );
+		for ( const k of kinds ) if ( ! modManager.vehicles.has( k ) ) {
+
+			if ( seated?.kind === k ) exitVehicle();
+			vehicles.removeKind( k );
+
+		}
+
+	}
+
+	if ( menu.open && sim ) menu.setState( menuState() );
+
+}
+
+modManager.heroes.onChange( syncHeroes );
+modManager.vehicles.onChange( syncVehicles );
 
 // Строка состояния: идёт работа — фигура-индикатор, ошибка (текст с «⚠») — красная плашка
 function setStatus( text: string ) {
@@ -400,10 +465,10 @@ async function loadWorld() {
 	scene.fog = new THREE.Fog( world.fog.color, world.fog.near, world.fog.far );
 	ui.attribution.textContent = world.attribution || '';
 
-	sim = new Simulation( world.collision, CFG );
+	sim = new Simulation( world.collision, CFG, modManager.heroes.list() );
 	sim.setSpawn( world.spawn );
 	const startMode = params.get( 'mode' ) || store.get( 'mode', 'odm' );
-	sim.setMode( MODE_ORDER.includes( startMode as HeroId ) ? startMode : 'odm' );
+	sim.setMode( modManager.heroes.has( startMode ) ? startMode : sim.order[ 0 ] );
 	sim.respawn();
 	yaw = world.spawnYaw || 0;
 	sim.on( onSimEvent );
@@ -505,12 +570,7 @@ function applySettings( save = true ) {
 	for ( const [ k, on ] of Object.entries( settings.layers ) ) world?.setLayer?.( k, on );
 	for ( const [ t, st ] of Object.entries( settings.areas ) ) world?.setAreaStyle?.( t, st.c, st.o );
 	audio.setVolumes( settings.vol );
-	if ( sim ) {
-
-		sim.modes.spider.range = settings.web.range;
-		sim.modes.spider.maxLen = settings.web.len;
-
-	}
+	if ( sim ) for ( const h of modManager.heroes.list() ) if ( sim.modes[ h.id ] ) h.settings?.( sim.modes[ h.id ], settings );
 	document.querySelectorAll<HTMLInputElement>( '#layers input[data-layer]' ).forEach( ( el ) => {
 
 		el.checked = settings.layers[ el.dataset.layer! ];
@@ -550,8 +610,9 @@ function highlightMode( name: string ) {
 
 function applyModeVisuals( name: string ) {
 
-	for ( const h of hands ) h.setMode( seated ? 'vehicle' : name );
-	for ( const c of cables ) c.setStyle( CABLE_STYLE[ name ] );
+	const h = hero( name );
+	for ( const hand of hands ) hand.setLook( seated ? VEHICLE_LOOK : h.look );
+	for ( const c of cables ) c.setStyle( h.cable ?? DEFAULT_CABLE );
 
 }
 
@@ -564,8 +625,7 @@ function onSimEvent( ...[ type, data ]: SimEventArgs ) {
 			applyModeVisuals( data.name );
 			highlightMode( data.name );
 			store.set( 'mode', data.name );
-			const vr = renderer.xr.isPresenting;
-			if ( ! seated ) banner.show( sim!.mode.label, MODE_HINTS[ vr ? 'vr' : 'pc' ][ data.name ], 3.5 );
+			if ( ! seated ) banner.show( sim!.mode.label, hero( data.name ).hints[ side() ], 3.5 );
 			break;
 
 		}
@@ -642,8 +702,10 @@ function menuState(): MenuState {
 		world: worldId,
 		worldTitle: mapTitle( worldId ),
 		maps: [ { id: 'test', title: BUILTIN_MAPS.test }, ...installedMaps.map( ( m ) => ( { id: m.id, title: m.title } ) ) ],
+		heroes: modManager.heroes.list().map( ( h ) => ( { id: h.id, name: h.name, icon: h.icon } ) ),
+		spawns: modManager.vehicles.list().flatMap( spawnsOf ),
 		modActions: modManager.actions().map( ( a ) => ( { id: a.fullId, label: a.label, icon: a.icon, key: a.key } ) ),
-		mods: modManager.list().map( ( m ) => ( { id: m.id, title: m.title, enabled: m.enabled } ) ),
+		mods: modManager.list().filter( ( m ) => ! m.builtin ).map( ( m ) => ( { id: m.id, title: m.title, enabled: m.enabled } ) ),
 		safeMode: modManager.safeMode,
 		loading,
 		layers: { ...settings.layers },
@@ -653,17 +715,17 @@ function menuState(): MenuState {
 		seat: { ...settings.seat },
 		web: { ...settings.web },
 		vr: renderer.xr.isPresenting,
-		hint: seated ? VEHICLE_HINTS[ renderer.xr.isPresenting ? 'vr' : 'pc' ][ seated.kind ] : MODE_HINTS[ renderer.xr.isPresenting ? 'vr' : 'pc' ][ sim!.modeName ],
+		hint: seated ? vehicleHint( seated ) : heroHint(),
 	};
 
 }
 
-function openMenu() {
+function openMenu( page = 'main' ) {
 
 	// в осях rig (кресло транспорта или комната): голова и взгляд локально, «верх» — верх кабины
 	rig.updateMatrixWorld( true );
 	_v.set( 0, 0, - 1 ).applyQuaternion( camera.quaternion );
-	menu.show( camera.position, Math.atan2( - _v.x, - _v.z ), menuState(), rig.matrixWorld );
+	menu.show( camera.position, Math.atan2( - _v.x, - _v.z ), menuState(), rig.matrixWorld, page );
 	audio.click( 900, 0.04, 0.2 );
 
 }
@@ -686,8 +748,10 @@ function menuAction( id: string ) {
 			break;
 		case 'spawn': {
 
+			const def = modManager.vehicles.list().find( ( d ) => spawnsOf( d ).some( ( q ) => q.id === arg ) );
+			if ( ! def ) throw new Error( `нет транспорта «${arg}»` );
 			const feet = sim!.feetPosition( new THREE.Vector3() );
-			const v = vehicles!.spawn( arg as VehicleKind, feet, input.head.yaw );
+			const v = vehicles!.spawn( def, arg, feet, input.head.yaw );
 			enterVehicle( v );
 			closeMenu();
 			return;
@@ -786,7 +850,7 @@ function menuAction( id: string ) {
 
 				if ( menu.open ) menu.setState( menuState() );
 
-			} );
+			}, ( e: Error ) => banner.show( 'Мод не выключен', e.message, 3 ) );
 			return;
 
 		}
@@ -835,36 +899,10 @@ function enterVehicle( v: Vehicle ) {
 
 	xrInput.resetMotion();
 	applyModeVisuals( sim!.modeName );
-	v.onGrab = ( side ) => rumble.kick( side, 0.3 );
-	v.onButton = ( b ) => {
-
-		if ( b === v.wingsButton ) v.toggleWings();
-		rumble.kick( 1, 0.4 );
-
-	};
-	v.onShift = () => {
-
-		audio.click( 140, 0.06, 0.3 );
-		rumble.kick( v.shifter.held >= 0 ? v.shifter.held : 1, 0.45 );
-
-	};
+	v.fx = vehicleFx;
 	seatVy = v.phys.vel.y;
-	v.onWings = ( on ) => {
-
-		banner.show( on ? 'Крылья выпущены' : 'Крылья сложены', on ? 'Разгоняйся и тяни штурвал на себя' : 'Снова машина', 2 );
-		audio.burst( { freq: 300, dur: 0.6, gain: 0.3, type: 'lowpass' } );
-
-	};
-	v.onFlaps = ( f ) => {
-
-		banner.show( `Закрылки ${Math.round( f * 30 )}°`, f ? 'Взлёт — 10°, посадка — 20–30°' : 'Убраны', 1.5 );
-		audio.click( 500, 0.12, 0.25 );
-		rumble.both( 0.2 );
-
-	};
 	seatDrift = 0;
-	if ( v.kind === 'plane' && v.runway ) banner.show( `${v.label}: впереди ${Math.round( v.runway )} м прямой`, 'РУД (чёрная тяга) от себя до упора · на 50 узлах штурвал плавно на себя · закрылки 10° — X', 7 );
-	else banner.show( v.label, VEHICLE_HINTS[ renderer.xr.isPresenting ? 'vr' : 'pc' ][ v.kind ], 4 );
+	banner.show( ...v.enterBanner( vehicleHint( v ) ) );
 	audio.click( 300, 0.08, 0.3 );
 
 }
@@ -901,7 +939,7 @@ function exitVehicle() {
 	hadHead = false;
 	xrInput.resetMotion();
 	applyModeVisuals( sim!.modeName );
-	banner.show( sim!.mode.label, MODE_HINTS[ renderer.xr.isPresenting ? 'vr' : 'pc' ][ sim!.modeName ], 2.5 );
+	banner.show( sim!.mode.label, heroHint(), 2.5 );
 
 }
 
@@ -1003,12 +1041,76 @@ $( 'map-url-go' ).addEventListener( 'click', async () => {
 } );
 
 // ---------- Моды .flymod ----------
+function modCard( m: ReturnType<ModManager[ 'list' ]>[ number ] ) {
+
+	const card = document.createElement( 'div' );
+	card.className = 'map-card' + ( m.enabled ? ' active' : ' mod-off' );
+	card.dataset.mod = m.id;
+	const tile = el( 'span', 'tile', el( 'span', 'icon', m.icon ) );
+	const metaParts = [ m.description, m.builtin ? '' : m.author, m.modVersion ? `v${m.modVersion}` : '', m.size ? mbText( m.size ) : '', m.error ? `⚠ ${m.error}` : '' ].filter( Boolean );
+	const text = el( 'span', 'text', el( 'span', 'title', m.title ), el( 'span', 'meta', metaParts.join( ' · ' ) ) );
+
+	const sw = document.createElement( 'label' );
+	sw.className = 'switch';
+	const chk = document.createElement( 'input' );
+	chk.type = 'checkbox';
+	chk.checked = m.enabled;
+	const last = m.enabled && ! modManager.canDisable( m.id );
+	chk.disabled = last || ( ! m.builtin && modManager.safeMode );
+	chk.title = last ? 'Последний мод с героями: без героя играть нельзя' : m.enabled ? 'Выключить мод' : 'Включить мод';
+	chk.addEventListener( 'change', async () => {
+
+		try {
+
+			await modManager.setEnabled( m.id, chk.checked );
+
+		} catch ( e ) {
+
+			setStatus( '⚠ ' + ( e as Error ).message );
+
+		}
+
+		refreshMods();
+
+	} );
+	sw.append( chk, el( 'span', 'track' ), el( 'span', 'handle', el( 'span', 'icon', 'check' ) ) );
+	card.append( tile, text, sw );
+	if ( m.builtin ) return card;
+
+	const del = el( 'button', 'icon-btn danger', el( 'span', 'icon', 'delete' ) );
+	del.title = 'Удалить мод из браузера';
+	del.addEventListener( 'click', async ( e ) => {
+
+		e.preventDefault();
+		e.stopPropagation();
+		if ( ! confirm( `Удалить мод «${m.title}» из этого браузера?` ) ) return;
+		try {
+
+			await modManager.uninstall( m.id );
+
+		} catch ( err ) {
+
+			setStatus( '⚠ ' + ( err as Error ).message );
+
+		}
+
+		refreshMods();
+
+	} );
+	card.append( del );
+	return card;
+
+}
+
 function refreshMods() {
 
 	const box = document.getElementById( 'mods' );
-	if ( ! box ) return;
+	const builtinBox = document.getElementById( 'mods-builtin-list' );
+	if ( ! box || ! builtinBox ) return;
+	const all = modManager.list();
+	builtinBox.replaceChildren( ...all.filter( ( m ) => m.builtin ).map( modCard ) );
+	const list = all.filter( ( m ) => ! m.builtin );
 	box.innerHTML = '';
-	const list = modManager.list();
 	if ( ! list.length ) {
 
 		const empty = el( 'div', 'map-card mod-off',
@@ -1020,46 +1122,7 @@ function refreshMods() {
 
 	}
 
-	for ( const m of list ) {
-
-		const card = document.createElement( 'div' );
-		card.className = 'map-card' + ( m.enabled ? ' active' : ' mod-off' );
-		card.dataset.mod = m.id;
-		const tile = el( 'span', 'tile', el( 'span', 'icon', 'hub' ) );
-		const metaParts = [ m.description, m.author, m.modVersion ? `v${m.modVersion}` : '', m.size ? mbText( m.size ) : '', m.error ? `⚠ ${m.error}` : '' ].filter( Boolean );
-		const text = el( 'span', 'text', el( 'span', 'title', m.title ), el( 'span', 'meta', metaParts.join( ' · ' ) ) );
-
-		const sw = document.createElement( 'label' );
-		sw.className = 'switch';
-		const chk = document.createElement( 'input' );
-		chk.type = 'checkbox';
-		chk.checked = m.enabled;
-		chk.disabled = modManager.safeMode;
-		chk.title = m.enabled ? 'Выключить мод' : 'Включить мод';
-		chk.addEventListener( 'change', async () => {
-
-			await modManager.setEnabled( m.id, chk.checked );
-			refreshMods();
-
-		} );
-		sw.append( chk, el( 'span', 'track' ), el( 'span', 'handle', el( 'span', 'icon', 'check' ) ) );
-
-		const del = el( 'button', 'icon-btn danger', el( 'span', 'icon', 'delete' ) );
-		del.title = 'Удалить мод из браузера';
-		del.addEventListener( 'click', async ( e ) => {
-
-			e.preventDefault();
-			e.stopPropagation();
-			if ( ! confirm( `Удалить мод «${m.title}» из этого браузера?` ) ) return;
-			await modManager.uninstall( m.id );
-			refreshMods();
-
-		} );
-		card.append( tile, text, sw, del );
-
-		box.append( card );
-
-	}
+	for ( const m of list ) box.append( modCard( m ) );
 
 }
 
@@ -1102,13 +1165,28 @@ document.getElementById( 'mod-url-go' )?.addEventListener( 'click', async () => 
 } );
 
 // ---------- Меню на странице ----------
-document.querySelectorAll<HTMLElement>( '#modes .seg' ).forEach( ( b ) => b.addEventListener( 'click', () => {
+function renderHeroes() {
 
-	store.set( 'mode', b.dataset.mode! );
-	highlightMode( b.dataset.mode! );
-	sim?.setMode( b.dataset.mode! );
+	const box = $( 'modes' );
+	box.innerHTML = '';
+	for ( const h of modManager.heroes.list() ) {
 
-} ) );
+		const b = el( 'button', 'seg', el( 'span', 'icon', h.icon ), h.name, el( 'small', '', h.tagline ) );
+		b.dataset.mode = h.id;
+		b.addEventListener( 'click', () => {
+
+			store.set( 'mode', h.id );
+			highlightMode( h.id );
+			sim?.setMode( h.id );
+
+		} );
+		box.append( b );
+
+	}
+
+	highlightMode( sim?.modeName ?? params.get( 'mode' ) ?? store.get( 'mode', 'odm' ) );
+
+}
 
 document.querySelectorAll<HTMLElement>( '#worlds a.map-card[data-world]' ).forEach( ( a ) => a.addEventListener( 'click', ( e ) => {
 
@@ -1207,7 +1285,7 @@ ui.enterVR.addEventListener( 'click', async () => {
 		await renderer.xr.setSession( session );
 		ui.menu.hidden = true;
 		hadHead = false;
-		banner.show( sim!.mode.label, MODE_HINTS.vr[ sim!.modeName ] + ' · Запястье — меню', 5 );
+		banner.show( sim!.mode.label, heroHint( false ) + ' · Запястье — меню', 5 );
 		session.addEventListener( 'end', () => {
 
 			ui.menu.hidden = false;
@@ -1243,14 +1321,15 @@ desktop.onLockChange = ( locked ) => {
 	if ( ! locked && menu.open ) menu.hide();
 	if ( ! locked && actionWheel.open ) actionWheel.cancel();
 	if ( ! locked ) maskSticks = false;
-	if ( locked && sim ) banner.show( sim.mode.label, MODE_HINTS.pc[ sim.modeName ] + ' · Tab — меню', 3 );
+	if ( locked && sim ) banner.show( sim.mode.label, heroHint( true ) + ' · Tab — меню', 3 );
 
 };
 desktop.onKey = ( code ) => {
 
-	const n = [ 'Digit1', 'Digit2', 'Digit3', 'Digit4' ].indexOf( code );
-	if ( n >= 0 ) sim?.setMode( MODE_ORDER[ n ] );
-	if ( code === 'KeyH' && seated?.car ) audio.horn();
+	const n = /^Digit[1-9]$/.test( code ) ? + code.slice( 5 ) - 1 : - 1;
+	const h = modManager.heroes.list()[ n ];
+	if ( h ) sim?.setMode( h.id );
+	if ( code === 'KeyH' && seated?.horn ) audio.horn();
 	if ( ! menu.open ) modManager.runKey( code );
 
 };
@@ -1351,15 +1430,8 @@ function handOrigin( i: number, out: THREE.Vector3 ) {
 
 function cableOrigin( i: number, out: THREE.Vector3 ) {
 
-	// Разведчик: тросы выходят из лебёдок на поясе; паутина и крюк — из дула гаджета в руке
-	if ( sim!.modeName === 'odm' && belt.group.visible ) return belt.launcher( i, out );
-	if ( sim!.modeName === 'odm' ) {
-
-		const p = sim!.player.pos;
-		return out.set( i === 0 ? - 0.2 : 0.2, - 0.2, 0 ).applyAxisAngle( _yAxis, input.head.yaw ).add( p );
-
-	}
-
+	const o = hero( sim!.modeName ).cableOrigin?.( heroCtx(), i, out );
+	if ( o ) return o;
 	if ( hands[ i ].root.visible ) return hands[ i ].muzzleWorld( out );
 	return handOrigin( i, out );
 
@@ -1368,18 +1440,10 @@ function cableOrigin( i: number, out: THREE.Vector3 ) {
 const _tipPos = new THREE.Vector3();
 function updateCables() {
 
-	const hooks: Hook[] = seated ? [] : sim!.mode.hooks || [];
+	const pairs = seated ? [] : hero( sim!.modeName ).cables?.( sim!.mode ) ?? ( sim!.mode.hooks || [] ).map( ( hook, hand ) => ( { hook, hand } ) );
 	for ( let i = 0; i < 2; i ++ ) {
 
-		let hook: Hook | null = hooks[ i ];
-		let hand = i;
-		if ( sim!.modeName === 'bat' && ! seated ) {
-
-			hook = i === 0 ? ( sim!.mode as BatMode ).hook : null;
-			hand = ( sim!.mode as BatMode ).hookHand;
-
-		}
-
+		const hook = pairs[ i ]?.hook;
 		if ( ! hook || ! hook.visible ) {
 
 			cables[ i ].update( null, null, false );
@@ -1387,7 +1451,7 @@ function updateCables() {
 
 		}
 
-		cableOrigin( hand, _v2 );
+		cableOrigin( pairs[ i ].hand, _v2 );
 		// наконечник летит из дула к цели (а не из центра тела)
 		_tipPos.copy( _v2 ).lerp( hook.anchor, hook.tipFraction );
 		cables[ i ].update( _v2, _tipPos, true );
@@ -1424,10 +1488,10 @@ function updateHands( dt: number ) {
 
 	}
 
-	// Ночной страж: крюкомёт в руке или на поясе
-	const bat = ! seated && sim!.modeName === 'bat' ? sim!.mode as BatMode : null;
-	for ( let s = 0; s < 2; s ++ ) hands[ s ].setGunHeld( !! bat && bat.gunHand === s );
-	belt.update( dt, input.head.pos, input.head.yaw, seated || ! vr ? 'none' : sim!.modeName, !! bat && bat.gunHand < 0, !! bat?.handNearHolster );
+	Object.assign( gear, NO_GEAR );
+	if ( ! seated ) hero( sim!.modeName ).gear?.( heroCtx(), gear );
+	for ( let s = 0; s < 2; s ++ ) hands[ s ].setGunHeld( gear.gunHand === s );
+	belt.update( dt, input.head.pos, input.head.yaw, ! vr || ! gear.belt ? 'none' : gear.belt, gear.holsterGun, gear.holsterGlow );
 
 	// Экран на запястье: выбор персонажа и кнопка меню (жмём указательным пальцем правой руки)
 	if ( vr && hands[ 0 ].root.visible && hands[ 1 ].root.visible ) {
@@ -1442,7 +1506,8 @@ function updateHands( dt: number ) {
 				if ( menu.open ) closeMenu();
 				else openMenu();
 
-			} else if ( id.startsWith( 'mode:' ) ) sim!.setMode( id.slice( 5 ) );
+			} else if ( id === 'heroes' ) openMenu( 'heroes' );
+			else if ( id.startsWith( 'mode:' ) ) sim!.setMode( id.slice( 5 ) );
 
 		}
 
@@ -1463,16 +1528,13 @@ function updateHands( dt: number ) {
 
 		}
 
-		const gas = sim!.player.gas;
-		hands[ 0 ].setIndicator( sim!.modeName === 'odm' && ! seated ? ( gas > 0.25 ? 0x46e07a : 0xffa040 ) : 0x334455 );
+		hands[ 0 ].setIndicator( gear.leftLed ?? 0x334455 );
 
 	}
 
 }
 
 // Деревья валятся: телом или транспортом на скорости, клинками Разведчика — взмахом
-const TREE_HIT: Record<VehicleKind, number> = { car: 1.3, manual: 1.3, flycar: 1.3, heli: 3.5, plane: 5, ufo: 3.4 };
-const _bladeA = new THREE.Vector3(), _bladeB = new THREE.Vector3(), _bladeV = new THREE.Vector3();
 function updateTrees() {
 
 	const trees = world?.trees;
@@ -1480,7 +1542,7 @@ function updateTrees() {
 	if ( seated ) {
 
 		const p = seated.phys;
-		const r = seated.kind === 'flycar' && ( p as FlyCarPhysics ).mode === 'fly' ? 3.4 : TREE_HIT[ seated.kind ];
+		const r = seated.treeRadius();
 		const damp = trees.hit( p.pos, p.vel, r, { trunkSpeed: 3, crownSpeed: 5 } );
 		if ( damp < 1 ) {
 
@@ -1503,25 +1565,12 @@ function updateTrees() {
 
 	}
 
-	// Разведчик: взмах клинком по стволу (скорость клинка = рука + полёт)
-	if ( sim!.modeName === 'odm' && renderer.xr.isPresenting ) {
-
-		for ( let s = 0; s < 2; s ++ ) {
-
-			if ( ! hands[ s ].root.visible || ! hands[ s ].bladeSegment( _bladeA, _bladeB ) ) continue;
-			_bladeV.copy( input.hands[ s ].vel ).add( p.vel );
-			if ( trees.slash( _bladeA, _bladeB, _bladeV ) ) xrInput.haptic( s, 1, 80 );
-
-		}
-
-	}
-
 }
 
 let capeBuzz = 0;
 function updateCape( dt: number ) {
 
-	const open = ! seated && sim!.modeName === 'bat' && ( sim!.mode as BatMode ).gliding;
+	const open = gear.cape;
 	const speed = sim!.player.vel.length();
 	audio.cape( open && ( renderer.xr.isPresenting || playing ), speed );
 	// лёгкая дрожь в руках, пока плащ держит поток
@@ -1584,7 +1633,7 @@ function updateHud( dt: number ) {
 	}
 	else if ( playing ) {
 
-		const hint = seated ? VEHICLE_HINTS.pc[ seated.kind ] : MODE_HINTS.pc[ sim!.modeName ];
+		const hint = seated ? vehicleHint( seated, true ) : heroHint( true );
 		const esc = ( t: unknown ) => String( t ).replace( /[&<>]/g, ( ch ) => ( { '&': '&amp;', '<': '&lt;', '>': '&gt;' } as Record<string, string> )[ ch ] );
 		const modHints = modManager.actions()
 			.filter( ( a ) => !! a.key )
@@ -1622,7 +1671,7 @@ function readInput( vr: boolean, dt: number ) {
 
 		}
 
-		desktop.profile = ! menu.open && ! seated && sim!.modeName === 'odm' ? 'odm' : 'default';
+		desktop.profile = ! menu.open && ! seated && hero( sim!.modeName ).desktop === 'odm' ? 'odm' : 'default';
 		// камера должна смотреть туда же, куда целимся в этом кадре
 		if ( seated ) placeRig( false );
 		else {
@@ -1656,8 +1705,9 @@ function update( dt: number ) {
 	if ( ! sim ) return;
 	const active = vr || playing;
 
+	frameDt = dt;
 	readInput( vr, dt );
-	sim.modes.bat.autoDraw = ! vr; // в шлеме крюкомёт берём с пояса, на ПК он всегда в руке
+	for ( const h of modManager.heroes.list() ) if ( sim.modes[ h.id ] ) h.prepare?.( sim.modes[ h.id ], vr );
 
 	if ( active && input.menuDown ) {
 
@@ -1763,8 +1813,8 @@ function update( dt: number ) {
 			}
 			if ( active ) seated.readControls( input, dt, vr ? null : desktop.keys );
 			else seated.idleControls( dt );
-			if ( vr && input.aDown && ( seated.kind === 'car' || seated.kind === 'manual' ) ) audio.horn();
-			if ( vr && input.xDown && seated.kind === 'flycar' ) audio.horn();
+			if ( vr && input.aDown && seated.horn === 'a' ) audio.horn();
+			if ( vr && input.xDown && seated.horn === 'x' ) audio.horn();
 			seated.step( world!.collision, dt );
 			seated.altM = seated.altitude( world!.collision );
 			seated.sync( dt );
@@ -1798,7 +1848,7 @@ function update( dt: number ) {
 			prevHeadLocal.copy( headLocal );
 			hadHead = true;
 			// Правый стик: поворот рывком (у Разведчика на тросе он занят облётом)
-			const busy = sim.modeName === 'odm' && sim.mode.hooks.some( ( h ) => h.attached );
+			const busy = hero( sim.modeName ).turnLocked?.( sim.mode ) ?? false;
 			const sx = input.look.x;
 			if ( ! busy && Math.abs( sx ) > 0.7 && snapReady ) {
 
@@ -1858,6 +1908,7 @@ function update( dt: number ) {
 	const shake = seated && vr && active ? seated.rumble() : 0;
 	rumble.update( dt, [ 0, 1 ].map( ( s ) => shake && shake + seated!.handRumble( s ) ) );
 	updateTrees();
+	if ( ! seated && active ) hero( sim.modeName ).frame?.( heroCtx() );
 	placeRig( vr );
 	updateHands( dt );
 	updateCape( dt );
@@ -1870,20 +1921,14 @@ function update( dt: number ) {
 
 	if ( seated ) {
 
-		const p = seated.phys;
-		const k = seated.kind;
-		const plane = k === 'plane' || ( k === 'flycar' && ( p as FlyCarPhysics ).mode === 'fly' );
-		const car = seated.car;
-		const rpm = k === 'heli' ? ( p as HeliPhysics ).rotor : k === 'plane' ? ( p as AeroPhysics ).rpm / 2750 : plane ? 0.3 + 0.7 * ( p as FlyCarPhysics ).air.throttle : car ? Math.min( 1.25, car.rpm / car.c.redline ) : Math.min( 1, p.speed / 60 );
-		const load = k === 'heli' ? ( seated.ctl.collective || 0 ) : k === 'ufo' ? ( seated.ctl.boost ? 1 : 0.3 ) : ( seated.ctl.throttle || 0 );
-		audio.engine( active ? ( k === 'flycar' ? ( plane ? 'plane' : 'car' ) : k === 'manual' ? 'car' : k ) : null, rpm, load );
-		audio.update( active ? p.speed * 0.5 : 0, false );
+		const e = seated.engine();
+		audio.engine( active ? e.sound : null, e.rpm, e.load );
+		audio.update( active ? seated.phys.speed * 0.5 : 0, false );
 
 	} else {
 
 		const speed = sim.player.vel.length();
-		const gasOn = sim.modeName === 'odm' && ( ( sim.mode as ODMMode ).thrusting || ( sim.mode as ODMMode ).reeling.some( Boolean ) || ( sim.mode as ODMMode ).converge );
-		audio.update( active ? speed : 0, gasOn && active );
+		audio.update( active ? speed : 0, gear.gas && active );
 
 	}
 
