@@ -1,9 +1,9 @@
-// Формат карты .flymap (версия 1) — общие правила для игры (браузер) и скриптов (Bun).
+// Формат карты .flymap (версии 1 и 2) — общие правила для игры (браузер) и скриптов (Bun).
 // Полное описание: docs/flymap.md. Здесь: проверка manifest.json, система координат карты,
 // пересчёт тайлов спутника (EPSG:3857, XYZ) в локальные метры.
 
 export const FORMAT = 'flymap';
-export const VERSION = 1;
+export const VERSION = 2;
 export const MANIFEST = 'manifest.json';
 export const RESERVED_IDS = [ 'test' ]; // встроенная карта игры
 export const ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -26,8 +26,8 @@ export interface Manifest {
 	frame?: 'mercator-local';
 	bounds: Bounds;
 	spawn?: Spawn;
-	world: { path: string };
-	terrain?: { path: string; res: number; encoding?: 'f32le' };
+	world: { path: string; encoding?: 'json' | 'bin' };
+	terrain?: { path: string; res: number; encoding?: 'f32le' | 'q16d' };
 	imagery?: ImagerySource[];
 	attribution?: string;
 	preview?: string;
@@ -161,11 +161,12 @@ export function validateManifest( m: any, files: Set<string> | null = null ) {
 	need( num( b.minX ) && num( b.minZ ) && num( b.size ) && b.size > 0, 'bounds — { minX, minZ, size } в метрах' );
 	if ( num( b.size ) && b.size > 20000 ) warnings.push( `карта ${Math.round( b.size / 1000 )} км — больше 20 км может тормозить` );
 	need( m.world && str( m.world.path ), 'world.path — файл с векторными слоями' );
+	if ( m.world?.encoding !== undefined && m.world.encoding !== 'json' && m.world.encoding !== 'bin' ) errors.push( 'world.encoding — только "json" или "bin"' );
 	if ( m.terrain !== undefined ) {
 
 		need( str( m.terrain.path ), 'terrain.path — файл рельефа' );
 		need( Number.isInteger( m.terrain.res ) && m.terrain.res >= 2, 'terrain.res — сторона сетки рельефа (точек)' );
-		if ( m.terrain.encoding !== undefined && m.terrain.encoding !== 'f32le' ) errors.push( 'terrain.encoding — только "f32le"' );
+		if ( m.terrain.encoding !== undefined && m.terrain.encoding !== 'f32le' && m.terrain.encoding !== 'q16d' ) errors.push( 'terrain.encoding — только "f32le" или "q16d"' );
 
 	}
 

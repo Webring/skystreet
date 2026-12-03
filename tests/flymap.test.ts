@@ -6,9 +6,11 @@ import path from 'node:path';
 import { ZipWriter } from '../scripts/lib/zip.ts';
 import { writePackage, type PackageFile } from '../scripts/lib/flymap.ts';
 import { readZipIndex, entryBytes, entryBlob } from '../src/world/flymap/zip.ts';
-import { validateManifest, makeFrame, tilePath, type Manifest, type TilesSource } from '../src/world/flymap/format.ts';
+import { validateManifest, makeFrame, tilePath, type Manifest, type TilesSource, type WorldData } from '../src/world/flymap/format.ts';
+import { encodeWorld, decodeWorld, encodeTerrainQ16, decodeTerrainQ16, computeJunctions, scatterTrees } from '../src/world/flymap/binary.ts';
 import { openFlymap } from '../src/world/flymap/package.ts';
 import { readPackageData, prepareOsmBuildings, osmHeightField } from '../src/world/osmWorld.ts';
+import { buildBuildingGeometry } from '../src/world/buildings.ts';
 import { chooseZoom } from '../src/world/imagery.ts';
 import { terrainGeometry } from '../src/world/groundDetail.ts';
 
@@ -70,7 +72,10 @@ test( 'manifest: правильный проходит, ошибки назыв�
 	assert.deepEqual( validateManifest( manifest(), files ).errors, [] );
 	const bad = ( m: unknown ) => validateManifest( m, files ).errors.join( ' | ' );
 	assert.match( bad( manifest( { format: 'zip' } ) ), /format/ );
-	assert.match( bad( manifest( { version: 2 } ) ), /обнови игру/ );
+	assert.match( bad( manifest( { version: 3 } ) ), /обнови игру/ );
+	assert.deepEqual( bad( manifest( { version: 2, world: { path: 'world.json', encoding: 'bin' }, terrain: { path: 'terrain.f32', res: 3, encoding: 'q16d' } } ) ), '' );
+	assert.match( bad( manifest( { world: { path: 'world.json', encoding: 'xml' } } ) ), /world\.encoding/ );
+	assert.match( bad( manifest( { terrain: { path: 'terrain.f32', res: 3, encoding: 'i8' } } ) ), /terrain\.encoding/ );
 	assert.match( bad( manifest( { id: 'Город' } ) ), /id/ );
 	assert.match( bad( manifest( { imagery: [ { type: 'remote', url: 'https://x/{z}/{x}/{y}', zoom: 17, maxzoom: 15 } ] } ) ), /maxzoom/ );
 	assert.deepEqual( bad( manifest( { imagery: [ { type: 'remote', url: 'https://x/{z}/{x}/{y}', zoom: 17, maxzoom: 19 } ] } ) ), '' );
@@ -166,5 +171,328 @@ test( 'рельеф кусками: индексы кусок за куском,
 		assert.ok( pos[ v * 3 ] <= 40 && pos[ v * 3 + 2 ] <= 40 );
 
 	}
+
+} );
+
+test( 'v2 world.bin: прямоугольники, полигоны с дырами, >255 цветов, имена и ремап spawnBuilding', () => {
+
+	const rotAngle = 0.42;
+	const ux = Math.cos( rotAngle ), uz = Math.sin( rotAngle );
+	const vx = - uz, vz = ux;
+	const rectBuilding = ( cx: number, cz: number, hw: number, hd: number, c: number, n?: string ) => ( {
+		o: [
+			cx - hw * ux - hd * vx, cz - hw * uz - hd * vz,
+			cx + hw * ux - hd * vx, cz + hw * uz - hd * vz,
+			cx + hw * ux + hd * vx, cz + hw * uz + hd * vz,
+			cx - hw * ux + hd * vx, cz - hw * uz + hd * vz,
+		],
+		t: 18.5, b: 2.5, l: 6, s: 1, c, ...( n ? { n } : {} ),
+	} );
+
+	const buildings = [];
+	// 300 уникальных цветов (> 255) и разные позиции для сортировки Мортона
+	for ( let i = 0; i < 300; i ++ ) {
+
+		const color = ( ( i * 37 ) & 0xff ) << 16 | ( ( i * 97 ) & 0xff ) << 8 | ( ( i * 193 ) & 0xff );
+		buildings.push( rectBuilding( ( i % 20 ) * 40 - 400, Math.floor( i / 20 ) * 40 - 300, 8, 5, color, i === 123 ? 'Башня 123' : undefined ) );
+
+	}
+
+	// Сложный полигон с дырой и именем — он окажется в секции polys после всех rects
+	const spawnIdx = buildings.length;
+	buildings.push( {
+		o: [ - 200, - 200, - 160, - 200, - 150, - 170, - 180, - 155, - 200, - 170 ],
+		h: [ [ - 190, - 190, - 175, - 190, - 175, - 175, - 190, - 175 ] ],
+		t: 32, b: 0, l: 10, s: 3, c: 0xabcdef, n: 'Главный корпус',
+	} );
+
+	const encoded = encodeWorld( { buildings }, { spawnBuilding: spawnIdx } );
+	assert.ok( encoded.spawnBuilding !== undefined && encoded.spawnBuilding >= 300 );
+	const { data, proceduralTrees, computedJunctions } = decodeWorld( encoded.bytes );
+	assert.equal( proceduralTrees, false );
+	assert.equal( computedJunctions, false );
+	assert.equal( data.buildings!.length, 301 );
+
+	const uniqueColors = new Set( data.buildings!.map( ( b ) => b.c ) );
+	assert.ok( uniqueColors.size > 255, `сохранилось >255 уникальных цветов: ${uniqueColors.size}` );
+
+	const sb = data.buildings![ encoded.spawnBuilding! ];
+	assert.equal( sb.n, 'Главный корпус' );
+	assert.equal( sb.h?.length, 1 );
+	assert.equal( sb.t, 32 );
+	assert.equal( sb.c, 0xabcdef );
+	assert.ok( data.buildings!.some( ( b ) => b.n === 'Башня 123' ) );
+
+	// Прямоугольник сохранил габариты и ортогональность
+	const r0 = data.buildings![ 0 ];
+	assert.equal( r0.o.length, 8 );
+	assert.equal( r0.b, 2.5 );
+	assert.equal( r0.t, 18.5 );
+
+} );
+
+test( 'v2 world.bin: Т-перекрёстки, склейка дорог, переходы, заборы с воротами, участки k=0..7, деревья и ошибки', () => {
+
+	const world: WorldData = {
+		roads: [
+			// Прямая магистраль из 3 точек, средняя (50, 0) — Т-перекрёсток с улицей: DP не должен её удалить
+			{ p: [ 0, 0, 50, 0, 100, 0 ], w: 12, k: 0, m: 1, l: 4 },
+			{ p: [ 50, 0, 50, 60 ], w: 6, k: 1, m: 0, l: 2 },
+			// Две смежные улицы с одинаковыми параметрами и степенью 2 в (200, 10) — должны склеиться в одну
+			{ p: [ 180, 10, 200, 10 ], w: 6, k: 1, m: 0, l: 2 },
+			{ p: [ 200, 10, 230, 10 ], w: 6, k: 1, m: 0, l: 2 },
+			// Самопересекающаяся петля (одна дорога) — не должна плодить ложный перекрёсток
+			{ p: [ - 50, - 50, - 30, - 50, - 30, - 30, - 50, - 30, - 50, - 50 ], w: 6, k: 1, m: 0, l: 1 },
+		],
+		crossings: [ 25, 0, 1.234, 12 ],
+		barriers: [
+			// Прямой забор из 4 точек: вершина 2 (20, 5) с воротами — DP обязан закрепить её и обновить индекс
+			{ p: [ 0, 5, 10, 5, 20, 5, 40, 5 ], t: 0, h: 1.8, g: [ 2, 3.5 ] },
+		],
+		areas: Array.from( { length: 8 }, ( _, k ) => ( {
+			o: [ k * 30, 100, k * 30 + 20, 100, k * 30 + 20, 120, k * 30, 120 ],
+			k,
+			...( k === 1 ? { s: 1 } : {} ),
+		} ) ),
+		trees: [ 12.5, - 8.5, 1.0, - 15, 22, 0.9 ],
+	};
+
+	const { bytes } = encodeWorld( world, { proceduralTrees: true, computedJunctions: true } );
+	const dec = decodeWorld( bytes );
+	assert.equal( dec.proceduralTrees, true );
+	assert.equal( dec.computedJunctions, true );
+
+	// Склейка уменьшила 5 дорог до 4, а Т-перекрёсток (50, 0) сохранён и восстановлен
+	assert.equal( dec.data.roads!.length, 4 );
+	assert.deepEqual( dec.data.junctions, [ 50, 0 ] );
+	assert.deepEqual( computeJunctions( dec.data.roads! ), [ 50, 0 ] );
+
+	// Переходы
+	assert.equal( dec.data.crossings!.length, 4 );
+	assert.ok( Math.abs( dec.data.crossings![ 0 ] - 25 ) <= 0.1 );
+	assert.ok( Math.abs( dec.data.crossings![ 2 ] - 1.234 ) < 0.002 );
+	assert.equal( dec.data.crossings![ 3 ], 12 );
+
+	// Забор: промежуточная точка (10, 5) упрощена, но ворота на (20, 5) сохранены с обновлённым индексом 1
+	const bar = dec.data.barriers![ 0 ];
+	assert.equal( bar.p.length, 6 );
+	assert.deepEqual( bar.g, [ 1, 3.5 ] );
+	assert.equal( bar.p[ bar.g![ 0 ] * 2 ], 20 );
+
+	// Участки k = 0..7 и стиль тартан
+	assert.equal( dec.data.areas!.length, 8 );
+	const areaKinds = new Set( dec.data.areas!.map( ( a ) => a.k ) );
+	assert.equal( areaKinds.size, 8 );
+	assert.equal( dec.data.areas!.find( ( a ) => a.k === 1 )!.s, 1 );
+
+	// Деревья: явные восстановлены, масштаб ∈ [0.7, 1.3]
+	assert.equal( dec.data.trees!.length, 6 );
+	for ( let i = 2; i < dec.data.trees!.length; i += 3 ) assert.ok( dec.data.trees![ i ] >= 0.7 && dec.data.trees![ i ] <= 1.3 );
+
+	// Процедурная рассадка деревьев из k=4 (лес), k=6 (парк), k=7 (кусты) + явные
+	const scattered = scatterTrees(
+		dec.data.areas!,
+		[ { o: [ 120, 100, 140, 100, 140, 120, 120, 120 ], t: 10, l: 3, s: 0, c: 0xffffff } ],
+		{ minX: - 200, minZ: - 200, size: 500 },
+		dec.data.trees!,
+		100,
+	);
+	assert.ok( scattered.length > 6 && scattered.length <= 300 );
+	assert.deepEqual( scattered.slice( 0, 6 ), dec.data.trees! );
+
+	// Битый заголовок / версия
+	assert.throws( () => decodeWorld( new Uint8Array( [ 1, 2, 3 ] ) ), /маленький|FLYW/ );
+	assert.throws( () => decodeWorld( new Uint8Array( [ 0x41, 0x42, 0x43, 0x44, 1, 0 ] ) ), /FLYW/ );
+	assert.throws( () => decodeWorld( new Uint8Array( [ 0x46, 0x4c, 0x59, 0x57, 9, 0 ] ) ), /версия/ );
+
+} );
+
+test( 'v2 terrain.q16: точность для обычного, горного и плоского рельефа и проверка размера', () => {
+
+	const res = 33;
+	const n = res * res;
+
+	// Обычный рельеф (перепад ~50 м): точность ≤ 1 см
+	const normal = new Float32Array( n );
+	for ( let j = 0; j < res; j ++ ) for ( let i = 0; i < res; i ++ ) normal[ j * res + i ] = 25 * Math.sin( i * 0.2 ) * Math.cos( j * 0.2 );
+	const qNormal = encodeTerrainQ16( normal, res );
+	assert.equal( qNormal.byteLength, 8 + n * 2 );
+	const dNormal = decodeTerrainQ16( qNormal, res );
+	let maxErr = 0;
+	for ( let i = 0; i < n; i ++ ) maxErr = Math.max( maxErr, Math.abs( dNormal[ i ] - normal[ i ] ) );
+	assert.ok( maxErr <= 0.01, `ошибка обычного рельефа ${maxErr} <= 0.01 м` );
+
+	// Горный рельеф (перепад > 1000 м)
+	const mountain = new Float32Array( n );
+	for ( let j = 0; j < res; j ++ ) for ( let i = 0; i < res; i ++ ) mountain[ j * res + i ] = ( i + j ) * 22 + 50 * Math.sin( i * 0.5 );
+	const dMountain = decodeTerrainQ16( encodeTerrainQ16( mountain, res ), res );
+	let maxMtErr = 0;
+	for ( let i = 0; i < n; i ++ ) maxMtErr = Math.max( maxMtErr, Math.abs( dMountain[ i ] - mountain[ i ] ) );
+	assert.ok( maxMtErr <= 0.03, `ошибка горного рельефа ${maxMtErr} <= 0.03 м` );
+
+	// Плоский рельеф
+	const flat = new Float32Array( n ).fill( 123.4 );
+	const dFlat = decodeTerrainQ16( encodeTerrainQ16( flat, res ), res );
+	for ( let i = 0; i < n; i ++ ) assert.ok( Math.abs( dFlat[ i ] - 123.4 ) < 1e-4 );
+
+	// Неверный размер
+	assert.throws( () => decodeTerrainQ16( new Uint8Array( 10 ), res ), /terrain\.q16/ );
+
+} );
+
+test( 'v2 сквозной цикл: writePackage → openFlymap → readPackageData → prepareOsmBuildings → buildBuildingGeometry', async () => {
+
+	const file = path.join( tmp, 'v2.flymap' );
+	const world: WorldData = {
+		buildings: [
+			{ o: [ 40, 40, 60, 40, 60, 60, 40, 60 ], t: 10, l: 3, s: 2, c: 0xccbb99 },
+			{ o: [ - 12, - 12, 12, - 12, 12, 12, - 12, 12 ], t: 24, l: 8, s: 0, c: 0xdddddd, n: 'Стартовый дом' },
+		],
+		roads: [ { p: [ - 50, 0, 0, 0, 50, 0 ], w: 10, k: 0, m: 1, l: 2 }, { p: [ 0, 0, 0, 50 ], w: 6, k: 1, m: 0, l: 2 } ],
+		areas: [ { o: [ - 80, - 80, - 40, - 80, - 40, - 40, - 80, - 40 ], k: 6 } ],
+		trees: [ 70, 70, 1.0 ],
+	};
+	const enc = encodeWorld( world, { proceduralTrees: true, computedJunctions: true, spawnBuilding: 1 } );
+	const heights = Float32Array.from( [ 0, 0.5, 1, 0.5, 1, 1.5, 1, 1.5, 2 ] );
+	const q16 = encodeTerrainQ16( heights, 3 );
+	const m = manifest( {
+		version: 2,
+		spawn: { x: 0, z: 0, building: enc.spawnBuilding, name: 'Стартовый дом' },
+		world: { path: 'world.bin', encoding: 'bin' },
+		terrain: { path: 'terrain.q16', res: 3, encoding: 'q16d' },
+	} );
+	const files = new Map<string, PackageFile>( [ [ 'world.bin', Buffer.from( enc.bytes ) ], [ 'terrain.q16', Buffer.from( q16 ) ] ] );
+	writePackage( file, m, files );
+
+	const pkg = await openFlymap( await fs.openAsBlob( file ) );
+	assert.equal( pkg.manifest.version, 2 );
+	const data = await readPackageData( pkg );
+	assert.equal( data.buildings.length, 2 );
+	assert.deepEqual( data.junctions, [ 0, 0 ] );
+	assert.ok( data.trees.length > 3, 'процедурные деревья парка добавлены к явному' );
+	assert.equal( data.buildings[ data.spawn.building ].n, 'Стартовый дом' );
+
+	const hf = osmHeightField( data );
+	const specs = prepareOsmBuildings( data, hf );
+	const geo = buildBuildingGeometry( specs );
+	assert.ok( geo.collision.attributes.position.count > 0 );
+
+} );
+
+test( 'v2 world.bin: защита от битых счётчиков, переполнения varint и некорректных контуров/ворот', () => {
+
+	// 11-байтный FLYW\x01\x00\xff\xff\xff\xff\x07 — огромный paletteCount без данных → ошибка формата (не OOM)
+	const hugePalette = new Uint8Array( [ 0x46, 0x4c, 0x59, 0x57, 1, 0, 0xff, 0xff, 0xff, 0xff, 0x07 ] );
+	assert.throws( () => decodeWorld( hugePalette ), /world\.bin: (повреждённый|некорректное)/ );
+
+	// 8-байтный varint, переполняющий Number.MAX_SAFE_INTEGER (0xff * 7 + 0x7f)
+	const overflowVarint = new Uint8Array( [ 0x46, 0x4c, 0x59, 0x57, 1, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f ] );
+	assert.throws( () => decodeWorld( overflowVarint ), /world\.bin: повреждённый varint/ );
+
+	// Значение > 0xffffffff (но <= MAX_SAFE_INTEGER): 0x00, 0x00, 0x00, 0x00, 0x10 = 2^32 (0x100000000)
+	const overU32 = new Uint8Array( [ 0x46, 0x4c, 0x59, 0x57, 1, 0, 0x80, 0x80, 0x80, 0x80, 0x10 ] );
+	assert.throws( () => decodeWorld( overU32 ), /world\.bin: некорректное количество/ );
+
+	// ringCounts = 0 для poly: header + palette(0) + rects(0) + polyCount(1) + ringCount(0) + 5 нулевых колонок
+	const zeroRingPoly = new Uint8Array( [ 0x46, 0x4c, 0x59, 0x57, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 ] );
+	assert.throws( () => decodeWorld( zeroRingPoly ), /≥ 1 контура/ );
+
+	// ringCounts = 0 для area: header + palette(0) + rects(0) + polys(0) + named(0) + roads(0) + j(0) + c(0) + b(0) + areaCount(1) + ringCount(0) + ks(0)
+	const zeroRingArea = new Uint8Array( [ 0x46, 0x4c, 0x59, 0x57, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0 ] );
+	assert.throws( () => decodeWorld( zeroRingArea ), /≥ 1 контура/ );
+
+	// vertCount < 3 для poly: header + palette(0) + rects(0) + polyCount(1) + ringCount(1) + vertCount(2) + padding
+	const badPolyVerts = new Uint8Array( [ 0x46, 0x4c, 0x59, 0x57, 1, 0, 0, 0, 1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0 ] );
+	assert.throws( () => decodeWorld( badPolyVerts ), /≥ 3 вершин/ );
+
+	// gateIdx >= vc для barrier: кодируем валидный забор с воротами на вершине 1 и подменяем gateIdx на 5
+	const encBar = encodeWorld( { barriers: [ { p: [ 0, 0, 10, 0 ], t: 0, h: 1.5, g: [ 1, 2.0 ] } ] } ).bytes;
+	// 6 байт заголовок + 7 нулевых секций (palette..crossings) + bCount(1) + vc(2) + bt(0) + bh(15) + gc(1) → индекс gateIdx[0] = 18
+	const mutatedBar = encBar.slice();
+	assert.equal( mutatedBar[ 18 ], 1 );
+	mutatedBar[ 18 ] = 5; // >= vc (2)
+	assert.throws( () => decodeWorld( mutatedBar ), /вне диапазона вершин/ );
+
+	// vertCount < 2 для road: header + 5 нулевых секций (palette..named) + roadCount(1) + vc(1) + rw,rk,rm,rl
+	const badRoadVerts = new Uint8Array( [ 0x46, 0x4c, 0x59, 0x57, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0 ] );
+	assert.throws( () => decodeWorld( badRoadVerts ), /≥ 2 вершин/ );
+
+} );
+
+test( 'v2 terrain.q16: валидация res, scale, min и NaN/Infinity высот', () => {
+
+	const valid = encodeTerrainQ16( Float32Array.from( [ 1, 2, 3, 4 ] ), 2 );
+	assert.throws( () => decodeTerrainQ16( valid, 1 ), /разрешение сетки/ );
+	assert.throws( () => decodeTerrainQ16( valid, 2.5 ), /разрешение сетки/ );
+	assert.throws( () => encodeTerrainQ16( Float32Array.from( [ 1 ] ), 1 ), /разрешение сетки/ );
+	assert.throws( () => encodeTerrainQ16( Float32Array.from( [ 1, NaN, 3, 4 ] ), 2 ), /некорректная высота/ );
+	assert.throws( () => encodeTerrainQ16( Float32Array.from( [ 1, Infinity, 3, 4 ] ), 2 ), /некорректная высота/ );
+
+	for ( const badScale of [ 0, - 1, NaN, Infinity ] ) {
+
+		const bad = valid.slice();
+		new DataView( bad.buffer ).setFloat32( 4, badScale, true );
+		assert.throws( () => decodeTerrainQ16( bad, 2 ), /некорректный заголовок/ );
+
+	}
+
+	const badMin = valid.slice();
+	new DataView( badMin.buffer ).setFloat32( 0, NaN, true );
+	assert.throws( () => decodeTerrainQ16( badMin, 2 ), /некорректный заголовок/ );
+
+} );
+
+test( 'v2 scatterTrees: огромный лесной полигон за пределами bounds отрабатывает мгновенно и сажает только внутри bounds', () => {
+
+	const t0 = performance.now();
+	const trees = scatterTrees(
+		[ { o: [ - 50000, - 50000, 50000, - 50000, 50000, 50000, - 50000, 50000 ], k: 4 } ],
+		[],
+		{ minX: - 100, minZ: - 100, size: 200 },
+		[],
+		15000,
+	);
+	const elapsed = performance.now() - t0;
+	assert.ok( elapsed < 500, `scatterTrees выполнился за ${elapsed.toFixed( 1 )} мс` );
+	assert.ok( trees.length > 0 );
+	for ( let i = 0; i < trees.length; i += 3 ) {
+
+		assert.ok( trees[ i ] >= - 100 && trees[ i ] <= 100, `x=${trees[ i ]} внутри bounds` );
+		assert.ok( trees[ i + 1 ] >= - 100 && trees[ i + 1 ] <= 100, `z=${trees[ i + 1 ]} внутри bounds` );
+		assert.ok( trees[ i + 2 ] >= 0.7 && trees[ i + 2 ] <= 1.3 );
+
+	}
+
+	// Детерминизм при полигоне полностью внутри bounds
+	const innerArgs: Parameters<typeof scatterTrees> = [
+		[ { o: [ - 40, - 40, 40, - 40, 40, 40, - 40, 40 ], k: 4 } ],
+		[],
+		{ minX: - 100, minZ: - 100, size: 200 },
+		[],
+		500,
+	];
+	assert.deepEqual( scatterTrees( ...innerArgs ), scatterTrees( ...innerArgs ) );
+
+	// Приоритет парков: огромный окраинный лес не должен оставлять центральный парк без деревьев
+	const mixed = scatterTrees(
+		[
+			{ o: [ - 1000, - 1000, - 100, - 1000, - 100, 1000, - 1000, 1000 ], k: 4 }, // большой окраинный лес
+			{ o: [ - 60, - 60, 60, - 60, 60, 60, - 60, 60 ], k: 6 }, // центральный парк
+		],
+		[],
+		{ minX: - 1000, minZ: - 1000, size: 2000 },
+		[],
+		500,
+	);
+	let parkCount = 0, woodCount = 0;
+	for ( let i = 0; i < mixed.length; i += 3 ) {
+
+		if ( Math.abs( mixed[ i ] ) <= 60 && Math.abs( mixed[ i + 1 ] ) <= 60 ) parkCount ++;
+		else if ( mixed[ i ] < - 100 ) woodCount ++;
+
+	}
+
+	assert.ok( parkCount > 10, `в центральном парке должны быть деревья (${parkCount})` );
+	assert.ok( woodCount > 100, `в окраинном лесу тоже должны остаться деревья (${woodCount})` );
 
 } );

@@ -11,6 +11,7 @@ import { createCraterUniforms, createWorldEditors } from './crater.ts';
 import { buildLandcover, setAreaSatellite, styleArea, makeTintable, setTint } from './landcover.ts';
 import type { Flymap } from './flymap/package.ts';
 import type { WorldBuilding, WorldData, WorldRoad } from './flymap/format.ts';
+import { decodeTerrainQ16, decodeWorld, scatterTrees } from './flymap/binary.ts';
 import type { GameWorld, Runway } from './world.ts';
 
 const pairs = ( flat: number[] ) => {
@@ -150,14 +151,34 @@ function terrainSkirt( hf: HeightField ) {
 export async function readPackageData( pkg: Pick<Flymap, 'manifest' | 'json' | 'bytes'> ) {
 
 	const m = pkg.manifest, b = m.bounds;
-	const w = await pkg.json<WorldData>( m.world.path );
+	let w: WorldData;
+	if ( m.world.encoding === 'bin' ) {
+
+		const decoded = decodeWorld( await pkg.bytes( m.world.path ) );
+		w = decoded.data;
+		if ( decoded.proceduralTrees ) w.trees = scatterTrees( w.areas || [], w.buildings || [], b, w.trees || [] );
+
+	} else {
+
+		w = await pkg.json<WorldData>( m.world.path );
+
+	}
+
 	let res = 2, heights = new Float32Array( 4 );
 	if ( m.terrain ) {
 
 		res = m.terrain.res;
 		const bytes = await pkg.bytes( m.terrain.path );
-		if ( bytes.byteLength !== res * res * 4 ) throw new Error( `${m.terrain.path}: ${bytes.byteLength} байт, а для сетки ${res}×${res} нужно ${res * res * 4}` );
-		heights = new Float32Array( bytes.buffer, bytes.byteOffset, res * res );
+		if ( m.terrain.encoding === 'q16d' ) {
+
+			heights = decodeTerrainQ16( bytes, res );
+
+		} else {
+
+			if ( bytes.byteLength !== res * res * 4 ) throw new Error( `${m.terrain.path}: ${bytes.byteLength} байт, а для сетки ${res}×${res} нужно ${res * res * 4}` );
+			heights = new Float32Array( bytes.buffer, bytes.byteOffset, res * res );
+
+		}
 
 	}
 

@@ -2,7 +2,8 @@
 // Работа с пакетами карт .flymap (формат: docs/flymap.md)
 //
 //   bun scripts/flymap.ts info <карта.flymap>                 — что внутри: карта, слои, спутник по уровням
-//   bun scripts/flymap.ts unpack <карта.flymap> <папка>       — разобрать в папку (manifest.json, world.json, …)
+//   bun scripts/flymap.ts optimize <карта.flymap> [--out <файл>] — перекодировать карту в v2 (world.bin + terrain.q16)
+//   bun scripts/flymap.ts unpack <карта.flymap> <папка>       — разобрать в папку (manifest.json, world.json/bin, …)
 //   bun scripts/flymap.ts pack <папка> <карта.flymap>         — собрать из папки обратно (после правок руками)
 //   bun scripts/flymap.ts add-imagery <карта.flymap> <папка тайлов> [флаги]
 //        вложить свои спутниковые XYZ-тайлы {z}/{x}/{y}.jpg (SAS.Planet, QGIS «Generate XYZ tiles», gdal2tiles…).
@@ -21,7 +22,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readPackage, writePackage, collectTiles, tileStats, validateManifest, makeFrame, remoteEntry, type PackageFiles } from './lib/flymap.ts';
 import { ESRI } from '../src/world/imagery.ts';
-import { tilePath, type Manifest, type RemoteSource, type TilesSource } from '../src/world/flymap/format.ts';
+import { decodeTerrainQ16, decodeWorld, encodeTerrainQ16, encodeWorld } from '../src/world/flymap/binary.ts';
+import { tilePath, type Manifest, type RemoteSource, type TilesSource, type WorldData } from '../src/world/flymap/format.ts';
 
 const [ cmd, ...rest ] = process.argv.slice( 2 );
 const pos = rest.filter( ( a, i ) => ! a.startsWith( '--' ) && ! rest[ i - 1 ]?.startsWith( '--' ) );
@@ -49,7 +51,8 @@ async function info( file: string ) {
 	const [ la1, lo1 ] = frame.toLatLon( m.bounds.minX + m.bounds.size, m.bounds.minZ );
 	console.log( `Границы: ${la0.toFixed( 5 )},${lo0.toFixed( 5 )} – ${la1.toFixed( 5 )},${lo1.toFixed( 5 )}` );
 	if ( m.spawn ) console.log( `Старт: x ${m.spawn.x}, z ${m.spawn.z}${m.spawn.name ? ' — ' + m.spawn.name : ''}` );
-	if ( m.terrain ) console.log( `Рельеф: ${m.terrain.res}×${m.terrain.res}, шаг ${( m.bounds.size / ( m.terrain.res - 1 ) ).toFixed( 1 )} м` );
+	console.log( `Мир: ${m.world.path} (${m.world.encoding || 'json'})` );
+	if ( m.terrain ) console.log( `Рельеф: ${m.terrain.res}×${m.terrain.res}, шаг ${( m.bounds.size / ( m.terrain.res - 1 ) ).toFixed( 1 )} м (${m.terrain.encoding || 'f32le'})` );
 	const byDir = new Map<string, { n: number; size: number; csize: number }>();
 	for ( const e of index.values() ) {
 
@@ -231,9 +234,94 @@ async function removeImagery( file: string ) {
 
 }
 
+async function optimize( file: string ) {
+
+	const out = flag( 'out', file ) as string;
+	const oldPkgSize = fs.statSync( file ).size;
+	const pkg = await readPackage( file );
+	const m = structuredClone( pkg.manifest );
+	const oldWorldPath = m.world.path;
+	const oldTerrainPath = m.terrain?.path;
+	const oldWorldEntry = pkg.index.get( oldWorldPath );
+	const oldTerrainEntry = oldTerrainPath ? pkg.index.get( oldTerrainPath ) : undefined;
+
+	let worldData: WorldData;
+	let proceduralTrees = false;
+	const rawWorld = await pkg.read( oldWorldPath );
+	if ( m.world.encoding === 'bin' ) {
+
+		const dec = decodeWorld( rawWorld );
+		worldData = dec.data;
+		proceduralTrees = dec.proceduralTrees;
+
+	} else {
+
+		worldData = JSON.parse( rawWorld.toString( 'utf8' ) ) as WorldData;
+
+	}
+
+	const spawnBuilding = m.spawn?.building;
+	const encodedWorld = encodeWorld( worldData, { proceduralTrees, computedJunctions: true, spawnBuilding } );
+	if ( m.spawn && spawnBuilding !== undefined && spawnBuilding >= 0 && encodedWorld.spawnBuilding !== undefined ) {
+
+		m.spawn.building = encodedWorld.spawnBuilding;
+
+	}
+
+	const files: PackageFiles = new Map();
+	for ( const name of pkg.index.keys() ) {
+
+		if ( name === 'manifest.json' || name === oldWorldPath || name === oldTerrainPath ) continue;
+		files.set( name, await pkg.read( name ) );
+
+	}
+
+	m.version = 2;
+	m.world = { path: 'world.bin', encoding: 'bin' };
+	files.set( 'world.bin', Buffer.from( encodedWorld.bytes ) );
+
+	if ( m.terrain ) {
+
+		const rawTerrain = await pkg.read( m.terrain.path );
+		const res = m.terrain.res;
+		let heights: Float32Array;
+		if ( m.terrain.encoding === 'q16d' ) {
+
+			heights = decodeTerrainQ16( rawTerrain, res );
+
+		} else {
+
+			if ( rawTerrain.byteLength !== res * res * 4 ) throw new Error( `${m.terrain.path}: ${rawTerrain.byteLength} байт, а для сетки ${res}×${res} нужно ${res * res * 4}` );
+			heights = new Float32Array( rawTerrain.buffer, rawTerrain.byteOffset, res * res );
+
+		}
+
+		const q16 = Buffer.from( encodeTerrainQ16( heights, res ) );
+		m.terrain = { path: 'terrain.q16', res, encoding: 'q16d' };
+		files.set( 'terrain.q16', q16 );
+
+	}
+
+	const tmp = out === file ? file + '.new' : out;
+	const newPkgSize = writePackage( tmp, m, files );
+	if ( tmp !== out ) fs.renameSync( tmp, out );
+
+	const newPkg = await readPackage( out );
+	const newWorldEntry = newPkg.index.get( 'world.bin' )!;
+	const newTerrainEntry = m.terrain ? newPkg.index.get( 'terrain.q16' ) : undefined;
+	const pct = ( a: number, b: number ) => `${( ( 1 - b / a ) * 100 ).toFixed( 1 )}%`;
+
+	console.log( `Оптимизация → ${out} (v${pkg.manifest.version} → v2)` );
+	if ( oldWorldEntry ) console.log( `  Мир:    ${oldWorldPath} ${mb( oldWorldEntry.csize )} (raw ${mb( oldWorldEntry.size )}) → world.bin ${mb( newWorldEntry.csize )} (raw ${mb( newWorldEntry.size )})  [-${pct( oldWorldEntry.csize, newWorldEntry.csize )}]` );
+	if ( oldTerrainEntry && newTerrainEntry ) console.log( `  Рельеф: ${oldTerrainPath} ${mb( oldTerrainEntry.csize )} (raw ${mb( oldTerrainEntry.size )}) → terrain.q16 ${mb( newTerrainEntry.csize )} (raw ${mb( newTerrainEntry.size )})  [-${pct( oldTerrainEntry.csize, newTerrainEntry.csize )}]` );
+	console.log( `  Пакет:  ${mb( oldPkgSize )} → ${mb( newPkgSize )}  [-${pct( oldPkgSize, newPkgSize )}]` );
+
+}
+
 try {
 
 	if ( cmd === 'info' && pos[ 0 ] ) await info( pos[ 0 ] );
+	else if ( cmd === 'optimize' && pos[ 0 ] ) await optimize( pos[ 0 ] );
 	else if ( cmd === 'unpack' && pos[ 1 ] ) await unpack( pos[ 0 ], pos[ 1 ] );
 	else if ( cmd === 'pack' && pos[ 1 ] ) pack( pos[ 0 ], pos[ 1 ] );
 	else if ( cmd === 'add-imagery' && pos[ 1 ] ) await addImagery( pos[ 0 ], pos[ 1 ] );

@@ -34,7 +34,7 @@ const extra = await page.evaluate(async () => {
 	const nx = -(z1 - z0), nz = x1 - x0, l = Math.hypot(nx, nz);
 	const fence = { pos: [(x0 + x1) / 2 + nx / l * 6, 1.7, (z0 + z1) / 2 + nz / l * 6], yaw: Math.atan2(nx / l, nz / l), pitch: -0.1 };
 	const fenceFar = { pos: [(x0 + x1) / 2 + nx / l * 35, 1.7, (z0 + z1) / 2 + nz / l * 35], yaw: Math.atan2(nx / l, nz / l), pitch: -0.05 };
-	const park = data.areas.filter(a => a.k === 0).sort((a, b) => b.o.length - a.o.length)[0];
+	const park = data.areas.filter(a => a.k === 0 || a.k === 6).sort((a, b) => b.o.length - a.o.length)[0];
 	let cx = 0, cz = 0; for (let i = 0; i < park.o.length; i += 2) { cx += park.o[i]; cz += park.o[i + 1]; }
 	cx /= park.o.length / 2; cz /= park.o.length / 2;
 	// зебры у перекрёстка со съездами, как на скриншоте пользователя
