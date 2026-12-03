@@ -1803,6 +1803,7 @@ function update( dt: number ) {
 		if ( actionWheel.open ) actionWheel.cancel();
 		const id = menu.update( input );
 		if ( id ) menuAction( id );
+		if ( ! sim ) return;
 		// игра на паузе: мир стоит, руки и меню живут
 		if ( vr ) hadHead = false;
 		placeRig( vr );
@@ -2065,6 +2066,7 @@ function advance( n: number, dt = 1 / 72 ) {
 
 	}
 
+	if ( ! sim ) return;
 	hudTimer = 0;
 	updateHud( 0 );
 
