@@ -26,7 +26,7 @@ export const AREA_TYPES: Record<string, AreaStyle> = {
 	parking: { label: 'Парковки', color: 0x5a5d61, dy: 0.075, tex: 'asphalt', order: 0.7 },
 };
 const AREA_BY_K = [ 'grass', 'pitch', 'parking', 'playground', 'wood', 'water', 'grass', 'wood' ];
-const areaType = ( a: WorldArea ) => ( a.k === 1 && a.s ? 'tartan' : AREA_BY_K[ a.k ] );
+export const areaType = ( a: WorldArea ) => ( a.k === 1 && a.s ? 'tartan' : AREA_BY_K[ a.k ] );
 
 const BARRIER_STYLE: { h: number; tex: string; color: number; rep: number; post?: number }[] = [
 	{ h: 1.8, tex: 'fence', color: 0x4d5f48, rep: 2.4, post: 0.045 }, // забор
@@ -286,18 +286,19 @@ function bbox( ring: XZ[] ) {
 
 }
 
-// Дробим треугольники, пока стороны не станут короче maxEdge, — чтобы участок лёг точно по рельефу
-function subdivide( tris: XZ[][], maxEdge: number ) {
+// Дробим треугольники поуровневым BFS, пока стороны не станут короче maxEdge, — чтобы участок лёг точно по рельефу
+function subdivide( tris: XZ[][], maxEdge: number, maxTris = 16384 ) {
 
 	const out: XZ[][] = [];
-	const stack = [ ...tris ];
-	while ( stack.length ) {
+	const queue = [ ...tris ];
+	let head = 0;
+	while ( head < queue.length ) {
 
-		const t = stack.pop()!;
+		const t = queue[ head ++ ];
 		const [ a, b, c ] = t;
 		const ab = Math.hypot( a[ 0 ] - b[ 0 ], a[ 1 ] - b[ 1 ] ), bc = Math.hypot( b[ 0 ] - c[ 0 ], b[ 1 ] - c[ 1 ] ), ca = Math.hypot( c[ 0 ] - a[ 0 ], c[ 1 ] - a[ 1 ] );
 		const m = Math.max( ab, bc, ca );
-		if ( m <= maxEdge || out.length > 400000 ) {
+		if ( m <= maxEdge || out.length + ( queue.length - head ) >= maxTris ) {
 
 			out.push( t );
 			continue;
@@ -308,17 +309,17 @@ function subdivide( tris: XZ[][], maxEdge: number ) {
 		if ( m === ab ) {
 
 			const d = mid( a, b );
-			stack.push( [ a, d, c ], [ d, b, c ] );
+			queue.push( [ a, d, c ], [ d, b, c ] );
 
 		} else if ( m === bc ) {
 
 			const d = mid( b, c );
-			stack.push( [ a, b, d ], [ a, d, c ] );
+			queue.push( [ a, b, d ], [ a, d, c ] );
 
 		} else {
 
 			const d = mid( c, a );
-			stack.push( [ a, b, d ], [ d, b, c ] );
+			queue.push( [ a, b, d ], [ d, b, c ] );
 
 		}
 
@@ -389,47 +390,120 @@ export function setAreaSatellite( group: THREE.Object3D, tex: THREE.Texture | nu
 
 }
 
-// ---------- Газоны, площадки, парковки ----------
-// Возвращает группу и словарь мешей по типам: { grass: Mesh, wood: Mesh, ... }
-function buildAreas( areas: WorldArea[], hf: HeightField, anisotropy: number, craters?: CraterUniforms ) {
+export interface AreaMaterials {
+	materials: Record<string, THREE.MeshLambertMaterial>;
+	dispose(): void;
+}
+
+export function createAreaMaterials( anisotropy = 8, craters?: CraterUniforms ): AreaMaterials {
+
+	const texCache: Record<string, THREE.CanvasTexture> = {};
+	const materials: Record<string, THREE.MeshLambertMaterial> = {};
+	for ( const [ type, st ] of Object.entries( AREA_TYPES ) ) {
+
+		const tex = texCache[ st.tex ] || ( texCache[ st.tex ] = TEX[ st.tex ]() );
+		tex.anisotropy = anisotropy;
+		const m = areaMaterial( tex, st.color, craters );
+		m.userData.shared = true;
+		materials[ type ] = m;
+
+	}
+
+	return {
+		materials,
+		dispose() {
+
+			for ( const t of Object.values( texCache ) ) t.dispose();
+			for ( const m of Object.values( materials ) ) m.dispose();
+
+		},
+	};
+
+}
+
+export function setAreaSatelliteMaterials( mats: Record<string, THREE.MeshLambertMaterial>, tex: THREE.Texture | null, hf: HeightField ) {
+
+	for ( const m of Object.values( mats ) ) {
+
+		const u = m.userData?.uniforms;
+		if ( ! u ) continue;
+		u.uSat.value = tex;
+		u.uSatOn.value = tex ? 1 : 0;
+		u.uSatRect.value.set( hf.minX, hf.minZ, hf.size, 0 );
+
+	}
+
+}
+
+export function areaMaxEdge( type: string, hf: Pick<HeightField, 'step'>, near: boolean ) {
+
+	const s = hf.step > 1000 ? 22 : hf.step;
+	if ( ! near ) return Math.max( 36, s * 1.2 );
+	return type === 'wood' ? Math.max( 24, s ) : Math.max( 16, s * 0.85 );
+
+}
+
+export function triangulateArea( a: WorldArea, maxEdge: number, hf: HeightField ): { type: string; tris: XZ[][]; jitter: number } | null {
+
+	const type = areaType( a );
+	if ( ! AREA_TYPES[ type ] ) return null;
+	const outer = pairs( a.o );
+	const holes = ( a.h || [] ).map( pairs );
+	const contour = outer.map( ( [ x, z ] ) => new THREE.Vector2( x, z ) );
+	const holeV = holes.map( ( h ) => h.map( ( [ x, z ] ) => new THREE.Vector2( x, z ) ) );
+	let faces: number[][];
+	try {
+
+		faces = THREE.ShapeUtils.triangulateShape( contour, holeV );
+
+	} catch ( e ) {
+
+		return null;
+
+	}
+
+	const all = [ ...outer, ...holes.flat() ];
+	const tris = subdivide( faces.map( ( f ) => f.map( ( i ) => all[ i ] ) ), maxEdge );
+	const inMap: XZ[][] = [];
+	for ( const t of tris ) {
+
+		const cx = ( t[ 0 ][ 0 ] + t[ 1 ][ 0 ] + t[ 2 ][ 0 ] ) / 3;
+		const cz = ( t[ 0 ][ 1 ] + t[ 1 ][ 1 ] + t[ 2 ][ 1 ] ) / 3;
+		if ( cx > hf.minX && cx < hf.minX + hf.size && cz > hf.minZ && cz < hf.minZ + hf.size ) inMap.push( t );
+
+	}
+
+	if ( ! inMap.length ) return null;
+	// Детерминированный разброс яркости по первой вершине полигона
+	const p0 = a.o[ 0 ] ?? 0, p1 = a.o[ 1 ] ?? 0;
+	const h = ( ( Math.imul( Math.round( p0 * 10 ), 374761393 ) + Math.imul( Math.round( p1 * 10 ), 668265263 ) ) >>> 0 ) / 4294967296;
+	return { type, tris: inMap, jitter: 0.92 + h * 0.16 };
+
+}
+
+export interface PreTriArea {
+	type: string;
+	tris: XZ[][];
+	jitter: number;
+}
+
+export function buildAreaChunk(
+	areas: WorldArea[],
+	preTris: PreTriArea[],
+	hf: HeightField,
+	mats: Record<string, THREE.MeshLambertMaterial>,
+	near: boolean,
+): THREE.Mesh[] {
 
 	const acc: Record<string, { pos: number[]; uv: number[]; col: number[] }> = {};
 	for ( const t of Object.keys( AREA_TYPES ) ) acc[ t ] = { pos: [], uv: [], col: [] };
-	// сначала большие (лес, газоны), потом мелкие площадки поверх (порядок задаёт renderOrder)
-	for ( const a of areas ) {
 
-		const type = areaType( a );
+	const pushTris = ( type: string, tris: XZ[][], jitter: number ) => {
+
 		const st = AREA_TYPES[ type ];
-		if ( ! st ) continue;
-		const outer = pairs( a.o );
-		const holes = ( a.h || [] ).map( pairs );
-		const contour = outer.map( ( [ x, z ] ) => new THREE.Vector2( x, z ) );
-		const holeV = holes.map( ( h ) => h.map( ( [ x, z ] ) => new THREE.Vector2( x, z ) ) );
-		let faces: number[][];
-		try {
-
-			faces = THREE.ShapeUtils.triangulateShape( contour, holeV );
-
-		} catch ( e ) {
-
-			continue;
-
-		}
-
-		const all = [ ...outer, ...holes.flat() ];
-		// рельеф гладкий (ячейка ~22 м) — хватает дробления до 10–16 м
-		const tris = subdivide( faces.map( ( f ) => f.map( ( i ) => all[ i ] ) ), type === 'wood' ? 16 : 10 );
 		const B = acc[ type ];
-		// куски за краем карты (там рельеф уже не настоящий) отрезаем
-		const inMap = ( t: XZ[] ) => {
-
-			const cx = ( t[ 0 ][ 0 ] + t[ 1 ][ 0 ] + t[ 2 ][ 0 ] ) / 3, cz = ( t[ 0 ][ 1 ] + t[ 1 ][ 1 ] + t[ 2 ][ 1 ] ) / 3;
-			return cx > hf.minX && cx < hf.minX + hf.size && cz > hf.minZ && cz < hf.minZ + hf.size;
-
-		};
-		// цвет задаёт материал типа, в вершинах — только лёгкий разброс яркости между участками
-		const jitter = 0.92 + rnd() * 0.16;
-		for ( const t of tris ) if ( inMap( t ) ) for ( const [ x, z ] of t ) {
+		if ( ! st || ! B ) return;
+		for ( const t of tris ) for ( const [ x, z ] of t ) {
 
 			B.pos.push( x, hf.at( x, z ) + st.dy, z );
 			B.uv.push( x / 4, z / 4 );
@@ -437,12 +511,20 @@ function buildAreas( areas: WorldArea[], hf: HeightField, anisotropy: number, cr
 
 		}
 
+	};
+
+	for ( const a of areas ) {
+
+		const type = areaType( a );
+		if ( ! AREA_TYPES[ type ] ) continue;
+		const got = triangulateArea( a, areaMaxEdge( type, hf, near ), hf );
+		if ( got ) pushTris( got.type, got.tris, got.jitter );
+
 	}
 
-	const group = new THREE.Group();
-	group.name = 'lawns';
-	const meshes: Record<string, AreaMesh> = {};
-	const texCache: Record<string, THREE.CanvasTexture> = {};
+	for ( const item of preTris ) pushTris( item.type, item.tris, item.jitter );
+
+	const meshes: THREE.Mesh[] = [];
 	for ( const [ type, st ] of Object.entries( AREA_TYPES ) ) {
 
 		const B = acc[ type ];
@@ -471,14 +553,33 @@ function buildAreas( areas: WorldArea[], hf: HeightField, anisotropy: number, cr
 		}
 
 		g.computeVertexNormals();
-		const tex = texCache[ st.tex ] || ( texCache[ st.tex ] = TEX[ st.tex ]() );
-		tex.anisotropy = anisotropy;
-		const mesh = new THREE.Mesh( g, areaMaterial( tex, st.color, craters ) );
+		g.computeBoundingSphere();
+		const mesh = new THREE.Mesh( g, mats[ type ] );
 		mesh.renderOrder = st.order;
-		mesh.frustumCulled = false;
+		mesh.frustumCulled = true;
 		mesh.name = type;
-		group.add( mesh );
-		meshes[ type ] = mesh;
+		meshes.push( mesh );
+
+	}
+
+	return meshes;
+
+}
+
+// ---------- Газоны, площадки, парковки ----------
+// Возвращает группу и словарь мешей по типам: { grass: Mesh, wood: Mesh, ... }
+function buildAreas( areas: WorldArea[], hf: HeightField, anisotropy: number, craters?: CraterUniforms ) {
+
+	const matBundle = createAreaMaterials( anisotropy, craters );
+	const list = buildAreaChunk( areas, [], hf, matBundle.materials, true );
+	const group = new THREE.Group();
+	group.name = 'lawns';
+	const meshes: Record<string, AreaMesh> = {};
+	for ( const m of list ) {
+
+		m.frustumCulled = false;
+		group.add( m );
+		meshes[ m.name ] = m as AreaMesh;
 
 	}
 
@@ -490,9 +591,17 @@ function buildAreas( areas: WorldArea[], hf: HeightField, anisotropy: number, cr
 export function styleArea( mesh: AreaMesh | undefined, color: THREE.ColorRepresentation, opacity: number ) {
 
 	if ( ! mesh ) return;
-	mesh.material.color.set( color );
-	mesh.material.opacity = opacity;
+	styleAreaMaterial( mesh.material, color, opacity );
 	mesh.visible = opacity > 0.01;
+
+}
+
+export function styleAreaMaterial( mat: THREE.MeshLambertMaterial | undefined, color: THREE.ColorRepresentation, opacity: number ) {
+
+	if ( ! mat ) return;
+	mat.color.set( color );
+	mat.opacity = opacity;
+	mat.visible = opacity > 0.01;
 
 }
 
@@ -581,17 +690,67 @@ function meshFenceMaterial( alphaMap: THREE.Texture, color: number ) {
 
 }
 
-function buildBarriers( barriers: WorldBarrier[], hf: HeightField, anisotropy: number, craters?: CraterUniforms ) {
+export interface BarrierMaterials {
+	walls: THREE.MeshLambertMaterial[];
+	posts: THREE.MeshLambertMaterial[];
+	dispose(): void;
+}
+
+export function createBarrierMaterials( anisotropy = 8, craters?: CraterUniforms ): BarrierMaterials {
+
+	const textures: THREE.Texture[] = [];
+	const walls: THREE.MeshLambertMaterial[] = [];
+	const posts: THREE.MeshLambertMaterial[] = [];
+
+	BARRIER_STYLE.forEach( ( st ) => {
+
+		const tex = TEX[ st.tex ]();
+		tex.anisotropy = anisotropy;
+		textures.push( tex );
+		const alpha = st.tex === 'fence' || st.tex === 'rail';
+		const m = alpha ? meshFenceMaterial( tex, st.color ) : new THREE.MeshLambertMaterial( { map: tex, color: st.color, side: THREE.DoubleSide } );
+		if ( craters ) attachCraterCutout( m, craters );
+		m.userData.shared = true;
+		walls.push( m );
+
+		const pm = new THREE.MeshLambertMaterial( { color: new THREE.Color( st.color ).multiplyScalar( 0.8 ) } );
+		if ( craters ) attachCraterCutout( pm, craters );
+		pm.userData.shared = true;
+		posts.push( pm );
+
+	} );
+
+	return {
+		walls,
+		posts,
+		dispose() {
+
+			for ( const t of textures ) t.dispose();
+			for ( const m of walls ) m.dispose();
+			for ( const m of posts ) m.dispose();
+
+		},
+	};
+
+}
+
+export interface BarrierChunkItem {
+	p: number[];
+	t: number;
+	h?: number;
+	gaps: [ XZ, number ][];
+}
+
+export function buildBarrierChunk( barriers: BarrierChunkItem[], hf: HeightField, mats: BarrierMaterials ): THREE.Mesh[] {
 
 	const per = BARRIER_STYLE.map( () => ( { pos: [] as number[], uv: [] as number[], idx: [] as number[], posts: { pos: [] as number[], norm: [] as number[] } } ) );
 	for ( const b of barriers ) {
 
 		const st = BARRIER_STYLE[ b.t ];
+		if ( ! st ) continue;
 		const h = b.h || st.h;
 		const P = pairs( b.p );
-		// проёмы калиток/ворот: [индекс вершины, ширина]
-		const gaps: [ XZ, number ][] = [];
-		for ( let i = 0; i < ( b.g || [] ).length; i += 2 ) gaps.push( [ P[ b.g![ i ] ], b.g![ i + 1 ] ] );
+		const gaps = b.gaps;
 		const inGap = ( x: number, z: number ) => gaps.some( ( [ p, w ] ) => Math.hypot( p[ 0 ] - x, p[ 1 ] - z ) < w / 2 );
 		const B = per[ b.t ];
 		let s = 0;
@@ -652,39 +811,62 @@ function buildBarriers( barriers: WorldBarrier[], hf: HeightField, anisotropy: n
 
 	}
 
-	const group = new THREE.Group();
-	group.name = 'fences';
+	const meshes: THREE.Mesh[] = [];
 	per.forEach( ( B, t ) => {
 
 		if ( ! B.idx.length ) return;
-		const st = BARRIER_STYLE[ t ];
 		const g = new THREE.BufferGeometry();
 		g.setAttribute( 'position', new THREE.Float32BufferAttribute( B.pos, 3 ) );
 		g.setAttribute( 'uv', new THREE.Float32BufferAttribute( B.uv, 2 ) );
 		g.setIndex( B.idx );
 		g.computeVertexNormals();
-		const tex = TEX[ st.tex ]();
-		tex.anisotropy = anisotropy;
-		const alpha = st.tex === 'fence' || st.tex === 'rail';
-		const m = alpha ? meshFenceMaterial( tex, st.color ) : new THREE.MeshLambertMaterial( { map: tex, color: st.color, side: THREE.DoubleSide } );
-		if ( craters ) attachCraterCutout( m, craters );
-		const mesh = new THREE.Mesh( g, m );
-		mesh.frustumCulled = false;
-		group.add( mesh );
+		g.computeBoundingSphere();
+		const mesh = new THREE.Mesh( g, mats.walls[ t ] );
+		mesh.frustumCulled = true;
+		meshes.push( mesh );
 		if ( B.posts.pos.length ) {
 
 			const pg = new THREE.BufferGeometry();
 			pg.setAttribute( 'position', new THREE.Float32BufferAttribute( B.posts.pos, 3 ) );
 			pg.setAttribute( 'normal', new THREE.Float32BufferAttribute( B.posts.norm, 3 ) );
-			const pm = new THREE.MeshLambertMaterial( { color: new THREE.Color( st.color ).multiplyScalar( 0.8 ) } );
-			if ( craters ) attachCraterCutout( pm, craters );
-			const posts = new THREE.Mesh( pg, pm );
-			posts.frustumCulled = false;
-			group.add( posts );
+			pg.computeBoundingSphere();
+			const posts = new THREE.Mesh( pg, mats.posts[ t ] );
+			posts.frustumCulled = true;
+			meshes.push( posts );
 
 		}
 
 	} );
+	return meshes;
+
+}
+
+function buildBarriers( barriers: WorldBarrier[], hf: HeightField, anisotropy: number, craters?: CraterUniforms ) {
+
+	const mats = createBarrierMaterials( anisotropy, craters );
+	const items: BarrierChunkItem[] = barriers.map( ( b ) => {
+
+		const P = pairs( b.p );
+		const gaps: [ XZ, number ][] = [];
+		for ( let i = 0; i < ( b.g || [] ).length; i += 2 ) {
+
+			const pt = P[ b.g![ i ] ];
+			if ( pt ) gaps.push( [ pt, b.g![ i + 1 ] ] );
+
+		}
+
+		return { p: b.p, t: b.t, h: b.h, gaps };
+
+	} );
+	const group = new THREE.Group();
+	group.name = 'fences';
+	for ( const m of buildBarrierChunk( items, hf, mats ) ) {
+
+		m.frustumCulled = false;
+		group.add( m );
+
+	}
+
 	return group;
 
 }
@@ -699,6 +881,7 @@ export class GrassField {
 	group: THREE.Group;
 	heightAt: ( x: number, z: number ) => number;
 	blocked: ( x: number, z: number ) => boolean;
+	getFields?: ( x0: number, z0: number, x1: number, z1: number ) => GrassPoly[];
 	chunk: number;
 	radius: number;
 	grid: PolyGrid<GrassPoly>;
@@ -710,8 +893,9 @@ export class GrassField {
 	last: THREE.Vector3;
 	exclusions: { x: number; z: number; r: number }[];
 
-	constructor( { fields, blocked, heightAt, chunk = 24, radius = 62 }: {
+	constructor( { fields, getFields, blocked, heightAt, chunk = 24, radius = 62 }: {
 		fields: GrassPoly[];
+		getFields?: ( x0: number, z0: number, x1: number, z1: number ) => GrassPoly[];
 		blocked: ( x: number, z: number ) => boolean;
 		heightAt: ( x: number, z: number ) => number;
 		chunk?: number;
@@ -722,6 +906,7 @@ export class GrassField {
 		this.group.name = 'grass';
 		this.heightAt = heightAt;
 		this.blocked = blocked;
+		this.getFields = getFields;
 		this.chunk = chunk;
 		this.radius = radius;
 		this.exclusions = [];
@@ -735,8 +920,10 @@ export class GrassField {
 
 		this.chunks = new Map();
 		this.geo = this.tuftGeometry();
+		this.geo.userData.shared = true;
 		const tex = TEX.tuft();
 		this.mat = new THREE.MeshLambertMaterial( { map: tex, alphaTest: 0.45, side: THREE.DoubleSide, vertexColors: false } );
+		this.mat.userData.shared = true;
 		this.time = { value: 0 };
 		this.mat.onBeforeCompile = ( shader ) => {
 
@@ -826,12 +1013,14 @@ export class GrassField {
 
 		const c = this.chunk;
 		const x0 = ci * c, z0 = cj * c;
-		const fields = this.grid.near( x0 + c / 2, z0 + c / 2 ).filter( ( f ) => {
+		const fields = this.getFields
+			? this.getFields( x0, z0, x0 + c, z0 + c )
+			: this.grid.near( x0 + c / 2, z0 + c / 2 ).filter( ( f ) => {
 
-			const [ a, b, cc, d ] = f.bb || ( f.bb = bbox( f.ring ) );
-			return cc >= x0 && a <= x0 + c && d >= z0 && b <= z0 + c;
+				const [ a, b, cc, d ] = f.bb || ( f.bb = bbox( f.ring ) );
+				return cc >= x0 && a <= x0 + c && d >= z0 && b <= z0 + c;
 
-		} );
+			} );
 		if ( ! fields.length ) return null;
 		const pts: number[] = [];
 		let s = ( ( ci * 73856093 ) ^ ( cj * 19349663 ) ) >>> 0 || 1;
@@ -938,6 +1127,26 @@ export class GrassField {
 		this.budget = 1000;
 		this.update( cam );
 		this.budget = b;
+
+	}
+
+	dispose() {
+
+		for ( const mesh of this.chunks.values() ) {
+
+			if ( mesh ) {
+
+				this.group.remove( mesh );
+				mesh.dispose();
+
+			}
+
+		}
+
+		this.chunks.clear();
+		this.geo.dispose();
+		this.mat.map?.dispose();
+		this.mat.dispose();
 
 	}
 

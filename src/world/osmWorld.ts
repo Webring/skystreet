@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 import { CollisionWorld } from '../physics/collision.ts';
 import { HeightField } from '../physics/heightfield.ts';
-import { buildBuildingGeometry, type BuildingSpec, type XZ } from './buildings.ts';
-import { buildingMeshes, ROOF_COLORS, HOUSE_ROOF_COLORS } from '../render/materials.ts';
-import { createTrees } from '../render/trees.ts';
-import { imagerySources, loadGroundImagery } from './imagery.ts';
-import { GroundDetail, terrainGeometry } from './groundDetail.ts';
-import { buildRoads } from './roads.ts';
+import { type BuildingSpec, type XZ } from './buildings.ts';
+import { ROOF_COLORS, HOUSE_ROOF_COLORS } from '../render/materials.ts';
+import { chooseZoom, imagerySources, loadGroundImagery } from './imagery.ts';
+import { GroundDetail, TerrainCuller, terrainGeometry } from './groundDetail.ts';
 import { createCraterUniforms, createWorldEditors } from './crater.ts';
-import { buildLandcover, setAreaSatellite, styleArea, makeTintable, setTint } from './landcover.ts';
+import { AREA_TYPES, areaType, makeTintable, setTint } from './landcover.ts';
+import { WorldChunks } from './worldChunks.ts';
 import type { Flymap } from './flymap/package.ts';
 import type { WorldBuilding, WorldData, WorldRoad } from './flymap/format.ts';
 import { decodeTerrainQ16, decodeWorld, scatterTrees } from './flymap/binary.ts';
@@ -95,7 +94,7 @@ export function osmHeightField( data: { terrain: { minX: number; minZ: number; s
 }
 
 // «Юбка» до горизонта: плоскость с вырезом под карту + стенки от края рельефа вниз, чтобы мир не обрывался
-function terrainSkirt( hf: HeightField ) {
+export function terrainSkirt( hf: HeightField ) {
 
 	const { res, data, minX, minZ, size } = hf;
 	let lo = Infinity;
@@ -107,7 +106,7 @@ function terrainSkirt( hf: HeightField ) {
 	for ( const [ i, j ] of edge ) lo = Math.min( lo, data[ j * res + i ] );
 	const y = lo - 2;
 
-	const far = 20000;
+	const far = Math.max( 20000, size * 0.6 + 15000 );
 	const cx = minX + size / 2, cz = minZ + size / 2;
 	const outer = new THREE.Shape( [ [ - far, - far ], [ far, - far ], [ far, far ], [ - far, far ] ].map( ( [ x, z ] ) => new THREE.Vector2( cx + x, cz + z ) ) );
 	outer.holes.push( new THREE.Path( [ [ minX, minZ ], [ minX, minZ + size ], [ minX + size, minZ + size ], [ minX + size, minZ ] ].map( ( [ x, z ] ) => new THREE.Vector2( x, z ) ) ) );
@@ -148,15 +147,20 @@ function terrainSkirt( hf: HeightField ) {
 
 // Данные карты из пакета .flymap в виде, который ждут строители (здания, дороги, газоны, деревья).
 // Без браузера — это же читают тесты.
-export async function readPackageData( pkg: Pick<Flymap, 'manifest' | 'json' | 'bytes'> ) {
+export async function readPackageData(
+	pkg: Pick<Flymap, 'manifest' | 'json' | 'bytes'>,
+	{ scatter = true }: { scatter?: boolean } = {},
+) {
 
 	const m = pkg.manifest, b = m.bounds;
 	let w: WorldData;
+	let proceduralTrees = false;
 	if ( m.world.encoding === 'bin' ) {
 
 		const decoded = decodeWorld( await pkg.bytes( m.world.path ) );
 		w = decoded.data;
-		if ( decoded.proceduralTrees ) w.trees = scatterTrees( w.areas || [], w.buildings || [], b, w.trees || [] );
+		proceduralTrees = decoded.proceduralTrees;
+		if ( scatter && decoded.proceduralTrees ) w.trees = scatterTrees( w.areas || [], w.buildings || [], b, w.trees || [] );
 
 	} else {
 
@@ -185,6 +189,7 @@ export async function readPackageData( pkg: Pick<Flymap, 'manifest' | 'json' | '
 	return {
 		buildings: [] as WorldBuilding[], roads: [] as WorldRoad[], junctions: [] as number[], crossings: [] as number[], barriers: [], areas: [], trees: [] as number[],
 		...w,
+		proceduralTrees,
 		id: m.id,
 		name: m.title,
 		terrain: { minX: b.minX, minZ: b.minZ, size: b.size, res, heights },
@@ -194,39 +199,62 @@ export async function readPackageData( pkg: Pick<Flymap, 'manifest' | 'json' | '
 
 }
 
-// Мир из пакета .flymap: здания, дороги, газоны, заборы, деревья, рельеф, спутник
+// Мир из пакета .flymap: здания, дороги, газоны, заборы, деревья, рельеф, спутник (стриминг по чанкам)
 export type PackageData = Awaited<ReturnType<typeof readPackageData>>;
 
 export async function createPackageWorld(
 	pkg: Flymap,
-	{ anisotropy = 8, onProgress, imageryMaxSize = 4096 }: { anisotropy?: number; onProgress?: ( msg: string ) => void; imageryMaxSize?: number } = {},
+	{ anisotropy = 8, onProgress, imageryMaxSize = 4096, nearDetail = true }: {
+		anisotropy?: number;
+		onProgress?: ( msg: string ) => void;
+		imageryMaxSize?: number;
+		nearDetail?: boolean;
+	} = {},
 ): Promise<GameWorld> {
 
 	onProgress?.( 'Читаю карту…' );
-	const data = await readPackageData( pkg );
+	const data = await readPackageData( pkg, { scatter: false } );
 
 	const hf = osmHeightField( data );
 	const blds = prepareOsmBuildings( data, hf );
-	onProgress?.( `Строю ${blds.length} зданий…` );
-	const geo = buildBuildingGeometry( blds );
+	const s = data.spawn;
+	const sb = s.building >= 0 ? blds[ s.building ] : null;
+	const spawn = new THREE.Vector3( s.x, sb ? sb.top + 0.05 : hf.at( s.x, s.z ), s.z );
 
 	const group = new THREE.Group();
-	const buildingGroup = buildingMeshes( geo, anisotropy );
-	group.add( buildingGroup );
-
 	const craters = createCraterUniforms();
+	const collision = new CollisionWorld();
+	collision.ground = hf;
+	collision.bounds = { minX: hf.minX + 10, maxX: hf.minX + hf.size - 10, minZ: hf.minZ + 10, maxZ: hf.minZ + hf.size - 10, maxY: 1500 };
+
+	onProgress?.( `Строю ${blds.length} зданий…` );
 
 	// Рельеф: если в пакете есть спутник подробнее подложки — кусками с подробной текстурой у камеры
 	const groundMat = makeTintable( new THREE.MeshLambertMaterial( { color: 0x7d8471 } ), craters );
 	const sources = imagerySources( pkg );
 	const frame = pkg.frame;
-	// подробный источник: первый, чей самый подробный уровень не влезает в одну текстуру на всю карту
-	const fine = sources.find( ( s ) => frame.metersPerPixel( s.maxzoom, s.tileSize ) * imageryMaxSize < hf.size * 0.9 );
-	let detail: GroundDetail | null = null, terrain: THREE.Mesh;
+	const fogFar = 2600;
+	const fine = sources.find( ( src ) => frame.metersPerPixel( src.maxzoom, src.tileSize ) * imageryMaxSize < hf.size * 0.9 );
+	let detail: GroundDetail | null = null, culler: TerrainCuller | null = null, terrain: THREE.Mesh;
 	if ( fine ) {
 
-		detail = new GroundDetail( { hf, baseMat: groundMat, src: fine, frame, anisotropy } );
+		detail = new GroundDetail( {
+			hf,
+			baseMat: groundMat,
+			src: fine,
+			frame,
+			anisotropy,
+			overviewZoom: chooseZoom( fine, frame, hf.size, imageryMaxSize ),
+			fogFar: fogFar + 150,
+		} );
+		detail.regroup( spawn );
 		terrain = detail.mesh;
+
+	} else if ( hf.res > 129 || hf.size > 3000 ) {
+
+		culler = new TerrainCuller( hf, groundMat, fogFar + 150 );
+		culler.update( spawn );
+		terrain = culler.mesh;
 
 	} else {
 
@@ -239,30 +267,50 @@ export async function createPackageWorld(
 	group.add( terrainSkirt( hf ) );
 
 	onProgress?.( 'Прокладываю дороги…' );
-	const roads = buildRoads( data, hf, { anisotropy, craters } );
-	group.add( roads.group );
-
 	onProgress?.( 'Газоны, заборы, трава…' );
-	const cover = buildLandcover( data, hf, { anisotropy, buildings: blds, roads: data.roads || [], craters } );
-	group.add( cover.lawns, cover.fences, cover.grass.group );
-
 	onProgress?.( 'Сажаю деревья…' );
-	const trees = createTrees( data.trees, ( x, z ) => hf.at( x, z ) );
-	group.add( trees.group );
+
+	const bounds = { minX: hf.minX, minZ: hf.minZ, size: hf.size };
+	const chunks = new WorldChunks( {
+		data,
+		buildings: blds,
+		hf,
+		bounds,
+		collision,
+		proceduralTrees: data.proceduralTrees,
+		nearDetail,
+		anisotropy,
+		craters,
+		spawn: [ spawn.x, spawn.z ],
+		onBuildingCountChange: ( n ) => ( world.buildingCount = n ),
+	} );
+	group.add(
+		chunks.buildingGroup,
+		chunks.roadsGroup,
+		chunks.lawnsGroup,
+		chunks.fencesGroup,
+		chunks.grass.group,
+		chunks.trees.group,
+	);
+
 	// Слои, которые можно выключить в настройках (физику они не трогают)
-	const layers: Record<string, THREE.Object3D> = { roads: roads.group, lawns: cover.lawns, grass: cover.grass.group, fences: cover.fences, trees: trees.group };
+	const layers: Record<string, THREE.Object3D> = {
+		roads: chunks.roadsGroup,
+		lawns: chunks.lawnsGroup,
+		grass: chunks.grass.group,
+		fences: chunks.fencesGroup,
+		trees: chunks.trees.group,
+	};
 
-	const collision = new CollisionWorld();
-	const buildingCollision = geo.collision.attributes.position.count ? collision.addStaticGeometry( geo.collision ) : null;
-	collision.ground = hf;
-	collision.bounds = { minX: hf.minX + 10, maxX: hf.minX + hf.size - 10, minZ: hf.minZ + 10, maxZ: hf.minZ + hf.size - 10, maxY: 1500 };
+	const presentAreas = new Set<string>();
+	for ( const a of data.areas || [] ) {
 
-	const s = data.spawn;
-	const sb = s.building >= 0 ? blds[ s.building ] : null;
-	const spawn = new THREE.Vector3( s.x, sb ? sb.top + 0.05 : hf.at( s.x, s.z ), s.z );
+		const t = areaType( a );
+		if ( AREA_TYPES[ t ] ) presentAreas.add( t );
+
+	}
 
 	// Спутник догружается в фоне: из пакета или из сети (первый источник, который ответил)
-	const bounds = { minX: hf.minX, minZ: hf.minZ, size: hf.size };
 	const imagery: { source: string | null; zoom: number | null } = { source: null, zoom: null }; // что легло подложкой (для статуса и автотестов)
 	let satTexture: THREE.Texture | null = null, satOn = true;
 	const imageryPromise = sources.length ? loadGroundImagery( sources, frame, bounds, {
@@ -279,12 +327,12 @@ export async function createPackageWorld(
 		groundMat.map = got.texture;
 		groundMat.color.set( 0xffffff );
 		groundMat.needsUpdate = true;
-		setAreaSatellite( cover.lawns, got.texture, hf ); // газоны издалека берут рисунок со снимка
+		chunks.setAreaSatellite( got.texture ); // газоны издалека берут рисунок со снимка
 		return got.texture;
 
 	} ).catch( ( e ) => console.warn( 'Спутниковая подложка не загрузилась', e ) ) : Promise.resolve( null );
 
-	const imageryNote = sources.map( ( s ) => s.attribution ).filter( Boolean )[ 0 ];
+	const imageryNote = sources.map( ( src ) => src.attribution ).filter( Boolean )[ 0 ];
 	const world: GameWorld = {
 		id: data.id,
 		name: data.name,
@@ -298,8 +346,15 @@ export async function createPackageWorld(
 				groundMat.map = on ? satTexture : null;
 				groundMat.color.set( on && satTexture ? 0xffffff : 0x7d8471 );
 				groundMat.needsUpdate = true;
-				setAreaSatellite( cover.lawns, on ? satTexture : null, hf );
+				chunks.setAreaSatellite( on ? satTexture : null );
 				detail?.setEnabled( on );
+				return;
+
+			}
+
+			if ( name === 'nearDetail' ) {
+
+				chunks.setNearDetail( on );
 				return;
 
 			}
@@ -311,24 +366,26 @@ export async function createPackageWorld(
 		setAreaStyle( type, color, opacity ) {
 
 			if ( type === 'ground' ) setTint( groundMat, color, opacity );
-			else styleArea( cover.areaMeshes[ type ], color, opacity );
+			else chunks.setAreaStyle( type, color, opacity );
 
 		},
-		areaTypes: Object.keys( cover.areaMeshes ),
+		areaTypes: [ ...presentAreas ],
 		update( cam, dt ) {
 
-			if ( cam ) cover.grass.update( cam, dt );
-			trees.update( dt, cam );
+			chunks.update( cam, dt );
+			world.treeCount = chunks.trees.count;
 			detail?.update( cam, dt );
+			culler?.update( cam );
 
 		},
 		dispose() {
 
 			detail?.dispose();
+			chunks.dispose();
 
 		},
-		grass: cover.grass,
-		trees,
+		grass: chunks.grass,
+		trees: chunks.trees,
 		detail,
 		imagery,
 		data, // разобранные слои карты (для автотестов и инструментов)
@@ -338,24 +395,25 @@ export async function createPackageWorld(
 		bounds: { minX: collision.bounds.minX, maxX: collision.bounds.maxX, minZ: collision.bounds.minZ, maxZ: collision.bounds.maxZ },
 		spawn,
 		spawnYaw: data.spawn.yaw || 0,
-		fog: { color: 0xc8dcef, near: 400, far: 2600 },
+		fog: { color: 0xc8dcef, near: 400, far: fogFar },
 		attribution: [ data.attribution, imageryNote && ! data.attribution.includes( imageryNote ) ? imageryNote : '' ].filter( Boolean ).join( ' · ' ),
 		imageryPromise,
 		buildingCount: blds.length,
-		roadCount: roads.count,
-		treeCount: data.trees.length / 3,
+		roadCount: ( data.roads || [] ).length,
+		treeCount: chunks.trees.count,
 		spawnName: sb?.name,
 		...createWorldEditors( {
 			group,
 			collision,
 			buildings: blds,
-			buildingGroup,
-			buildingCollision,
-			trees,
-			grass: cover.grass,
+			buildingGroup: chunks.buildingGroup,
+			buildingCollision: null,
+			trees: chunks.trees,
+			grass: chunks.grass,
 			craters,
 			anisotropy,
 			onBuildingCountChange: ( n ) => ( world.buildingCount = n ),
+			removeBuildings: ( x, z, radius ) => chunks.removeBuildingsInRadius( x, z, radius ),
 		} ),
 	};
 	return world;

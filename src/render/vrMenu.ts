@@ -61,7 +61,7 @@ const ICON_OF: Record<string, string> = {
 	'exit-vehicle': 'logout', recenter: 'airline_seat_recline_normal',
 	respawn: 'restart_alt', comfort: 'visibility', 'clear-vehicles': 'delete_sweep', 'page:settings': 'settings', 'page:maps': 'map', 'page:mods': 'hub',
 	'exit-vr': 'logout', 'exit-pc': 'logout', close: 'play_arrow', 'page:main': 'arrow_back', 'page:areas': 'palette', 'area-reset': 'restart_alt',
-	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest', 'layer:imagery': 'public',
+	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest', 'layer:imagery': 'public', 'layer:nearDetail': 'domain',
 	'map:test': 'location_city', 'page:heroes': 'expand_more', 'page:vehicles': 'expand_more',
 };
 const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды', heroes: 'Герои', vehicles: 'Транспорт' };
@@ -245,7 +245,7 @@ export class VRMenu {
 			const web = s.web || { range: 80, len: 80 };
 			stepper( 'web:range', 'Дальность паутины', `${web.range} м`, 40, 502, 478 );
 			stepper( 'web:len', 'Длина нити', `${web.len} м`, 522, W - 40, 478 );
-			row( 552, [ { id: 'page:areas', label: 'Полигоны и цвета' } ], 62 );
+			row( 552, [ { id: 'page:areas', label: 'Полигоны и цвета' }, { id: 'layer:nearDetail', label: 'Детализация вблизи', active: L.nearDetail !== false } ], 62 );
 			row( 640, [ { id: 'page:main', label: 'Назад' }, { id: 'close', label: 'Продолжить', primary: true } ], 78 );
 			this.buttons = B;
 			return;

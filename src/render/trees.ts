@@ -7,32 +7,124 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const TRUNK_H = 3.2, CROWN_Y = 5.6, CROWN_R = 2.4;
 
-function treeGeometry() {
+function paintGeo( g: THREE.BufferGeometry, hex: number ) {
 
-	const trunk = new THREE.CylinderGeometry( 0.14, 0.22, TRUNK_H, 5, 1, true );
-	trunk.translate( 0, TRUNK_H / 2, 0 );
-	const crown = new THREE.IcosahedronGeometry( CROWN_R, 0 );
-	crown.scale( 1, 1.55, 1 );
-	crown.translate( 0, CROWN_Y, 0 );
-	const paint = ( g: THREE.BufferGeometry, hex: number ) => {
+	const c = new THREE.Color( hex );
+	const nonIdx = g.index ? g.toNonIndexed() : g;
+	const n = nonIdx.attributes.position.count;
+	const arr = new Float32Array( n * 3 );
+	for ( let i = 0; i < n; i ++ ) {
 
-		const c = new THREE.Color( hex );
-		const n = g.attributes.position.count;
-		const arr = new Float32Array( n * 3 );
-		for ( let i = 0; i < n; i ++ ) {
+		arr[ i * 3 ] = c.r;
+		arr[ i * 3 + 1 ] = c.g;
+		arr[ i * 3 + 2 ] = c.b;
 
-			arr[ i * 3 ] = c.r; arr[ i * 3 + 1 ] = c.g; arr[ i * 3 + 2 ] = c.b;
+	}
 
-		}
-
-		g.setAttribute( 'color', new THREE.BufferAttribute( arr, 3 ) );
-		return g.index ? g.toNonIndexed() : g;
-
-	};
-
-	return mergeGeometries( [ paint( trunk.toNonIndexed(), 0x8a7f72 ), paint( crown, 0xffffff ) ] );
+	nonIdx.setAttribute( 'color', new THREE.BufferAttribute( arr, 3 ) );
+	return nonIdx;
 
 }
+
+// Лёгкий низкополигональный инстанс (средняя зона, минимум треугольников)
+function midTreeGeometry() {
+
+	const trunk = new THREE.CylinderGeometry( 0.14, 0.22, TRUNK_H, 4, 1, true );
+	trunk.translate( 0, TRUNK_H / 2, 0 );
+	const crown = new THREE.OctahedronGeometry( CROWN_R * 1.05, 0 );
+	crown.scale( 1, 1.5, 1 );
+	crown.translate( 0, CROWN_Y, 0 );
+	const merged = mergeGeometries( [ paintGeo( trunk, 0x8a7f72 ), paintGeo( crown, 0xffffff ) ] );
+	merged.userData.shared = true;
+	return merged;
+
+}
+
+// Ближняя лиственная крона: 3 пересекающихся кластера с лёгкой разницей оттенков
+function nearDeciduousGeometry() {
+
+	const trunk = new THREE.CylinderGeometry( 0.15, 0.24, TRUNK_H, 5, 1, true );
+	trunk.translate( 0, TRUNK_H / 2, 0 );
+	const c1 = new THREE.IcosahedronGeometry( CROWN_R * 0.95, 0 );
+	c1.scale( 1, 1.35, 1 );
+	c1.translate( 0, CROWN_Y + 0.3, 0 );
+	const c2 = new THREE.IcosahedronGeometry( CROWN_R * 0.72, 0 );
+	c2.scale( 1.05, 1.15, 0.95 );
+	c2.translate( - 0.75, CROWN_Y - 0.7, 0.45 );
+	const c3 = new THREE.IcosahedronGeometry( CROWN_R * 0.68, 0 );
+	c3.scale( 0.95, 1.15, 1.05 );
+	c3.translate( 0.72, CROWN_Y - 0.5, - 0.5 );
+	const merged = mergeGeometries( [
+		paintGeo( trunk, 0x8a7f72 ),
+		paintGeo( c1, 0xffffff ),
+		paintGeo( c2, 0xe8eee4 ),
+		paintGeo( c3, 0xf2f5ee ),
+	] );
+	merged.userData.shared = true;
+	return merged;
+
+}
+
+// Ближняя хвойная крона: 3 яруса конусов
+function nearConiferGeometry() {
+
+	const trunk = new THREE.CylinderGeometry( 0.13, 0.22, TRUNK_H * 0.95, 5, 1, true );
+	trunk.translate( 0, TRUNK_H * 0.475, 0 );
+	const k1 = new THREE.ConeGeometry( CROWN_R * 1.05, 3.4, 6 );
+	k1.translate( 0, TRUNK_H + 1.1, 0 );
+	const k2 = new THREE.ConeGeometry( CROWN_R * 0.82, 3.2, 6 );
+	k2.translate( 0, TRUNK_H + 2.8, 0 );
+	const k3 = new THREE.ConeGeometry( CROWN_R * 0.54, 2.8, 6 );
+	k3.translate( 0, TRUNK_H + 4.4, 0 );
+	const merged = mergeGeometries( [
+		paintGeo( trunk, 0x7c6e60 ),
+		paintGeo( k1, 0xd8e0d6 ),
+		paintGeo( k2, 0xeaf0e6 ),
+		paintGeo( k3, 0xffffff ),
+	] );
+	merged.userData.shared = true;
+	return merged;
+
+}
+
+let sharedGeos: { mid: THREE.BufferGeometry; nearDeciduous: THREE.BufferGeometry; nearConifer: THREE.BufferGeometry } | null = null;
+let sharedMat: THREE.MeshLambertMaterial | null = null;
+
+function getTreeResources() {
+
+	if ( ! sharedGeos ) {
+
+		sharedGeos = {
+			mid: midTreeGeometry(),
+			nearDeciduous: nearDeciduousGeometry(),
+			nearConifer: nearConiferGeometry(),
+		};
+
+	}
+
+	if ( ! sharedMat ) {
+
+		sharedMat = new THREE.MeshLambertMaterial( { vertexColors: true } );
+		sharedMat.userData.shared = true;
+
+	}
+
+	return { geos: sharedGeos, mat: sharedMat };
+
+}
+
+export type TreeLod = 'near' | 'mid';
+
+function treeHash( x: number, z: number ) {
+
+	const ix = Math.round( x * 10 ), iz = Math.round( z * 10 );
+	let h = ( Math.imul( ix, 374761393 ) + Math.imul( iz, 668265263 ) ) >>> 0;
+	h = Math.imul( h ^ ( h >>> 13 ), 1274126177 ) >>> 0;
+	return ( h ^ ( h >>> 16 ) ) >>> 0;
+
+}
+
+const treeKey = ( x: number, z: number ) => `${Math.round( x * 10 )},${Math.round( z * 10 )}`;
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -91,10 +183,17 @@ interface Falling { angle: number; rate: number; dir: THREE.Vector3; L: number; 
 
 export interface RemovedTree { x: number; y: number; z: number; scale: number; sx: number; sz: number; yaw: number }
 
-export class TreeSet {
+const GREENS = [ 0x4f7a35, 0x5d8a3c, 0x46703a, 0x6b8f40, 0x557e45, 0x3f6630 ].map( ( h ) => new THREE.Color( h ) );
+const CONIFER_GREENS = [ 0x2e5230, 0x355c34, 0x28472a, 0x3b6338 ].map( ( h ) => new THREE.Color( h ) );
 
-	group: THREE.Group;
+interface TreeChunkData {
+	key: string;
+	lod: TreeLod;
 	count: number;
+	minX: number;
+	maxX: number;
+	minZ: number;
+	maxZ: number;
 	x: Float32Array;
 	z: Float32Array;
 	y: Float32Array;
@@ -102,12 +201,24 @@ export class TreeSet {
 	sx: Float32Array;
 	sz: Float32Array;
 	yaw: Float32Array;
+	kind: Uint8Array;
+	colorIdx: Uint8Array;
 	removed: Uint8Array;
 	mesh: THREE.InstancedMesh[];
 	slot: Int32Array;
+	meshes: THREE.InstancedMesh[];
 	falling: Map<number, Falling>;
 	down: Map<number, { t: number; dir: THREE.Vector3 }>;
 	grid: Map<string, number[]>;
+}
+
+export class TreeSet {
+
+	group: THREE.Group;
+	heightAt: ( x: number, z: number ) => number;
+	chunks: Map<string, TreeChunkData>;
+	removedKeys: Set<string>;
+	removedCircles: { x: number; z: number; r: number }[];
 	time: number;
 	restoreDist: number;
 	onFall: ( ( pos: THREE.Vector3, speed: number ) => void ) | null;
@@ -118,94 +229,227 @@ export class TreeSet {
 
 		this.group = new THREE.Group();
 		this.group.name = 'trees';
-		const n = list.length / 3;
-		this.count = n;
-		this.x = new Float32Array( n );
-		this.z = new Float32Array( n );
-		this.y = new Float32Array( n );
-		this.sc = new Float32Array( n );
-		this.sx = new Float32Array( n );
-		this.sz = new Float32Array( n );
-		this.yaw = new Float32Array( n );
-		this.removed = new Uint8Array( n );
-		this.mesh = new Array( n );
-		this.slot = new Int32Array( n );
-		this.falling = new Map(); // индекс → { angle, rate, dir, landed }
-		this.down = new Map(); // поваленные: индекс → время, когда упало
-		this.grid = new Map();
+		this.heightAt = heightAt;
+		this.chunks = new Map();
+		this.removedKeys = new Set();
+		this.removedCircles = [];
 		this.time = 0;
 		this.restoreDist = 120;
 		this.onFall = null; // ( pos, speed ) — треск
 		this.onLand = null; // ( pos ) — глухой удар о землю
-		if ( ! n ) return;
+		if ( list.length >= 3 ) this.loadChunk( 'static', list, 'near', cell );
 
-		const geo = treeGeometry();
-		const mat = new THREE.MeshLambertMaterial( { vertexColors: true } );
-		const cells = new Map<string, number[]>();
-		for ( let i = 0; i < n; i ++ ) {
+	}
 
-			const k = Math.floor( list[ i * 3 ] / cell ) + ',' + Math.floor( list[ i * 3 + 1 ] / cell );
-			if ( ! cells.has( k ) ) cells.set( k, [] );
-			cells.get( k )!.push( i );
+	get count() {
+
+		let total = 0;
+		for ( const c of this.chunks.values() ) total += c.count;
+		return total;
+
+	}
+
+	private isPermanentlyRemoved( x: number, z: number ) {
+
+		if ( this.removedKeys.has( treeKey( x, z ) ) ) return true;
+		for ( const c of this.removedCircles ) if ( Math.hypot( x - c.x, z - c.z ) <= c.r ) return true;
+		return false;
+
+	}
+
+	private buildChunkMeshes( c: TreeChunkData, lod: TreeLod, cell = 0 ) {
+
+		for ( const m of c.meshes ) {
+
+			this.group.remove( m );
+			m.dispose();
 
 		}
 
-		const greens = [ 0x4f7a35, 0x5d8a3c, 0x46703a, 0x6b8f40, 0x557e45, 0x3f6630 ].map( ( h ) => new THREE.Color( h ) );
-		let seed = 11;
-		const rnd = () => ( seed = ( seed * 16807 ) % 2147483647 ) / 2147483647;
-		for ( const idx of cells.values() ) {
+		c.meshes = [];
+		c.lod = lod;
+		if ( ! c.count ) return;
 
-			const mesh = new THREE.InstancedMesh( geo, mat, idx.length );
-			idx.forEach( ( i, j ) => {
+		const { geos, mat } = getTreeResources();
+		// Группируем по типу (если near) и при необходимости по подклетке (для static)
+		const buckets = new Map<string, { geo: THREE.BufferGeometry; indices: number[] }>();
+		for ( let i = 0; i < c.count; i ++ ) {
 
-				const x = list[ i * 3 ], z = list[ i * 3 + 1 ], sc = list[ i * 3 + 2 ];
-				this.x[ i ] = x;
-				this.z[ i ] = z;
-				this.y[ i ] = heightAt( x, z ) - 0.2;
-				this.sc[ i ] = sc;
-				this.yaw[ i ] = rnd() * Math.PI * 2;
-				this.sx[ i ] = sc * ( 0.85 + rnd() * 0.3 );
-				this.sz[ i ] = sc * ( 0.85 + rnd() * 0.3 );
-				this.mesh[ i ] = mesh;
-				this.slot[ i ] = j;
-				this.writeMatrix( i, null, 0 );
-				mesh.setColorAt( j, greens[ Math.floor( rnd() * greens.length ) ] );
-				const gk = Math.floor( x / GRID ) + ',' + Math.floor( z / GRID );
-				if ( ! this.grid.has( gk ) ) this.grid.set( gk, [] );
-				this.grid.get( gk )!.push( i );
+			const k = c.kind[ i ];
+			const sub = cell > 0 ? `${Math.floor( c.x[ i ] / cell )},${Math.floor( c.z[ i ] / cell )}:` : '';
+			const bKey = lod === 'near' ? `${sub}${k}` : `${sub}m`;
+			let b = buckets.get( bKey );
+			if ( ! b ) {
+
+				const geo = lod === 'near' ? ( k === 1 ? geos.nearConifer : geos.nearDeciduous ) : geos.mid;
+				buckets.set( bKey, b = { geo, indices: [] } );
+
+			}
+
+			b.indices.push( i );
+
+		}
+
+		for ( const b of buckets.values() ) {
+
+			const im = new THREE.InstancedMesh( b.geo, mat, b.indices.length );
+			b.indices.forEach( ( i, j ) => {
+
+				c.mesh[ i ] = im;
+				c.slot[ i ] = j;
+				const palette = lod === 'near' && c.kind[ i ] === 1 ? CONIFER_GREENS : GREENS;
+				im.setColorAt( j, palette[ c.colorIdx[ i ] % palette.length ] );
+				this.writeChunkMatrix( c, i, null, 0 );
 
 			} );
-			mesh.computeBoundingSphere();
-			this.group.add( mesh );
+			im.frustumCulled = true;
+			im.computeBoundingSphere();
+			this.group.add( im );
+			c.meshes.push( im );
 
 		}
 
 	}
 
-	// Матрица инстанса: стоит (angle = 0) или наклонено вокруг оси у основания
-	writeMatrix( i: number, dir: THREE.Vector3 | null, angle: number ) {
+	loadChunk( key: string, list: ArrayLike<number>, lod: TreeLod = 'near', cell = 0 ) {
 
-		_q.setFromAxisAngle( _up, this.yaw[ i ] );
-		if ( dir && angle ) {
+		this.unloadChunk( key );
+		const n = Math.floor( list.length / 3 );
+		if ( ! n ) return;
 
-			_ax.set( dir.z, 0, - dir.x ); // наклон в сторону dir
-			_qf.setFromAxisAngle( _ax, angle );
-			_q.premultiply( _qf );
+		const c: TreeChunkData = {
+			key,
+			lod,
+			count: n,
+			minX: Infinity,
+			maxX: - Infinity,
+			minZ: Infinity,
+			maxZ: - Infinity,
+			x: new Float32Array( n ),
+			z: new Float32Array( n ),
+			y: new Float32Array( n ),
+			sc: new Float32Array( n ),
+			sx: new Float32Array( n ),
+			sz: new Float32Array( n ),
+			yaw: new Float32Array( n ),
+			kind: new Uint8Array( n ),
+			colorIdx: new Uint8Array( n ),
+			removed: new Uint8Array( n ),
+			mesh: new Array( n ),
+			slot: new Int32Array( n ),
+			meshes: [],
+			falling: new Map(),
+			down: new Map(),
+			grid: new Map(),
+		};
+
+		for ( let i = 0; i < n; i ++ ) {
+
+			const x = list[ i * 3 ], z = list[ i * 3 + 1 ], sc = list[ i * 3 + 2 ];
+			const h = treeHash( x, z );
+			const u1 = ( ( h >>> 0 ) & 0xffff ) / 65536;
+			const u2 = ( ( h >>> 16 ) & 0xffff ) / 65536;
+			const u3 = ( ( ( h * 2654435761 ) >>> 0 ) & 0xffff ) / 65536;
+			c.x[ i ] = x;
+			c.z[ i ] = z;
+			c.y[ i ] = this.heightAt( x, z ) - 0.2;
+			c.sc[ i ] = sc;
+			c.yaw[ i ] = u1 * Math.PI * 2;
+			c.sx[ i ] = sc * ( 0.85 + u2 * 0.3 );
+			c.sz[ i ] = sc * ( 0.85 + u3 * 0.3 );
+			c.kind[ i ] = ( h % 10 ) < 3 ? 1 : 0; // 30% хвойных, 70% лиственных
+			c.colorIdx[ i ] = ( h >>> 8 ) % 12;
+			if ( this.isPermanentlyRemoved( x, z ) ) c.removed[ i ] = 1;
+			if ( x < c.minX ) c.minX = x;
+			if ( x > c.maxX ) c.maxX = x;
+			if ( z < c.minZ ) c.minZ = z;
+			if ( z > c.maxZ ) c.maxZ = z;
+			const gk = Math.floor( x / GRID ) + ',' + Math.floor( z / GRID );
+			let gList = c.grid.get( gk );
+			if ( ! gList ) c.grid.set( gk, gList = [] );
+			gList.push( i );
 
 		}
 
-		_p.set( this.x[ i ], this.y[ i ], this.z[ i ] );
-		_s.set( this.sx[ i ], this.sc[ i ], this.sz[ i ] );
+		this.buildChunkMeshes( c, lod, cell );
+		this.chunks.set( key, c );
+
+	}
+
+	setChunkLod( key: string, lod: TreeLod ) {
+
+		const c = this.chunks.get( key );
+		if ( ! c || c.lod === lod ) return;
+		this.buildChunkMeshes( c, lod );
+		for ( const [ i, f ] of c.falling ) this.writeChunkMatrix( c, i, f.dir, f.angle );
+		for ( const [ i, d ] of c.down ) this.writeChunkMatrix( c, i, d.dir, 1.42 );
+
+	}
+
+	unloadChunk( key: string ) {
+
+		const c = this.chunks.get( key );
+		if ( ! c ) return;
+		for ( const m of c.meshes ) {
+
+			this.group.remove( m );
+			m.dispose();
+
+		}
+
+		this.chunks.delete( key );
+
+	}
+
+	hasChunk( key: string ) {
+
+		return this.chunks.has( key );
+
+	}
+
+	// Матрица инстанса: стоит (angle = 0) или наклонено вокруг оси у основания
+	private writeChunkMatrix( c: TreeChunkData, i: number, dir: THREE.Vector3 | null, angle: number ) {
+
+		if ( c.removed[ i ] ) {
+
+			_p.set( c.x[ i ], c.y[ i ], c.z[ i ] );
+			_q.identity();
+			_s.set( 0, 0, 0 );
+
+		} else {
+
+			_q.setFromAxisAngle( _up, c.yaw[ i ] );
+			if ( dir && angle ) {
+
+				_ax.set( dir.z, 0, - dir.x ); // наклон в сторону dir
+				_qf.setFromAxisAngle( _ax, angle );
+				_q.premultiply( _qf );
+
+			}
+
+			_p.set( c.x[ i ], c.y[ i ], c.z[ i ] );
+			_s.set( c.sx[ i ], c.sc[ i ], c.sz[ i ] );
+
+		}
+
 		_m.compose( _p, _q, _s );
-		const mesh = this.mesh[ i ];
-		mesh.setMatrixAt( this.slot[ i ], _m );
+		const mesh = c.mesh[ i ];
+		mesh.setMatrixAt( c.slot[ i ], _m );
 		mesh.instanceMatrix.needsUpdate = true;
+
+	}
+
+	private chunkStanding( c: TreeChunkData, i: number ) {
+
+		return ! c.removed[ i ] && ! c.falling.has( i ) && ! c.down.has( i );
 
 	}
 
 	standing( i: number ) {
 
-		return ! this.removed[ i ] && ! this.falling.has( i ) && ! this.down.has( i );
+		const c = this.chunks.get( 'static' );
+		if ( ! c || i < 0 || i >= c.count ) return false;
+		return this.chunkStanding( c, i );
 
 	}
 
@@ -213,49 +457,49 @@ export class TreeSet {
 	removeInRadius( cx: number, cz: number, r: number ): RemovedTree[] {
 
 		const out: RemovedTree[] = [];
-		if ( ! this.count ) return out;
-		this.near( cx, cz, r + 1, ( i ) => {
+		this.removedCircles.push( { x: cx, z: cz, r } );
+		this.nearChunked( cx, cz, r + 1, ( c, i ) => {
 
-			if ( this.removed[ i ] ) return;
-			if ( Math.hypot( this.x[ i ] - cx, this.z[ i ] - cz ) > r ) return;
-			this.removed[ i ] = 1;
-			this.falling.delete( i );
-			this.down.delete( i );
-			_p.set( this.x[ i ], this.y[ i ], this.z[ i ] );
-			_q.identity();
-			_s.set( 0, 0, 0 );
-			_m.compose( _p, _q, _s );
-			const mesh = this.mesh[ i ];
-			mesh.setMatrixAt( this.slot[ i ], _m );
-			mesh.instanceMatrix.needsUpdate = true;
-			out.push( { x: this.x[ i ], y: this.y[ i ], z: this.z[ i ], scale: this.sc[ i ], sx: this.sx[ i ], sz: this.sz[ i ], yaw: this.yaw[ i ] } );
+			if ( c.removed[ i ] ) return;
+			if ( Math.hypot( c.x[ i ] - cx, c.z[ i ] - cz ) > r ) return;
+			c.removed[ i ] = 1;
+			c.falling.delete( i );
+			c.down.delete( i );
+			this.removedKeys.add( treeKey( c.x[ i ], c.z[ i ] ) );
+			this.writeChunkMatrix( c, i, null, 0 );
+			out.push( { x: c.x[ i ], y: c.y[ i ], z: c.z[ i ], scale: c.sc[ i ], sx: c.sx[ i ], sz: c.sz[ i ], yaw: c.yaw[ i ] } );
 
 		} );
 		return out;
 
 	}
 
-	near( x: number, z: number, r: number, fn: ( i: number ) => void ) {
+	private nearChunked( x: number, z: number, r: number, fn: ( c: TreeChunkData, i: number ) => void ) {
 
 		const i0 = Math.floor( ( x - r ) / GRID ), i1 = Math.floor( ( x + r ) / GRID );
 		const j0 = Math.floor( ( z - r ) / GRID ), j1 = Math.floor( ( z + r ) / GRID );
-		for ( let i = i0; i <= i1; i ++ ) for ( let j = j0; j <= j1; j ++ ) {
+		for ( const c of this.chunks.values() ) {
 
-			const list = this.grid.get( i + ',' + j );
-			if ( list ) for ( const t of list ) fn( t );
+			if ( ! c.count || x + r < c.minX || x - r > c.maxX || z + r < c.minZ || z - r > c.maxZ ) continue;
+			for ( let i = i0; i <= i1; i ++ ) for ( let j = j0; j <= j1; j ++ ) {
+
+				const list = c.grid.get( i + ',' + j );
+				if ( list ) for ( const t of list ) fn( c, t );
+
+			}
 
 		}
 
 	}
 
 	// Повалить дерево в сторону (dx, dz) с силой speed (м/с)
-	fell( i: number, dx: number, dz: number, speed: number ) {
+	private fellInChunk( c: TreeChunkData, i: number, dx: number, dz: number, speed: number ) {
 
-		if ( ! this.standing( i ) ) return false;
+		if ( ! this.chunkStanding( c, i ) ) return false;
 		const l = Math.hypot( dx, dz ) || 1;
-		const L = 7 * this.sc[ i ];
-		this.falling.set( i, { angle: 0, rate: Math.min( 1.6, 0.15 + speed / L * 0.35 ), dir: new THREE.Vector3( dx / l, 0, dz / l ), L, bounced: false } );
-		this.onFall?.( _p.set( this.x[ i ], this.y[ i ] + 1, this.z[ i ] ), speed );
+		const L = 7 * c.sc[ i ];
+		c.falling.set( i, { angle: 0, rate: Math.min( 1.6, 0.15 + speed / L * 0.35 ), dir: new THREE.Vector3( dx / l, 0, dz / l ), L, bounced: false } );
+		this.onFall?.( _p.set( c.x[ i ], c.y[ i ] + 1, c.z[ i ] ), speed );
 		return true;
 
 	}
@@ -263,20 +507,20 @@ export class TreeSet {
 	// Тело или транспорт: сфера pos/radius со скоростью vel. Возвращает, во сколько раз погасить скорость (1 — не задели).
 	hit( pos: THREE.Vector3, vel: THREE.Vector3, radius: number, { trunkSpeed = 6, crownSpeed = 14 } = {} ) {
 
-		if ( ! this.count || ! this.group.visible ) return 1;
+		if ( ! this.chunks.size || ! this.group.visible ) return 1;
 		const speed = vel.length();
 		if ( speed < Math.min( trunkSpeed, crownSpeed ) ) return 1;
 		let damp = 1;
-		this.near( pos.x, pos.z, radius + 4, ( i ) => {
+		this.nearChunked( pos.x, pos.z, radius + 4, ( c, i ) => {
 
-			if ( ! this.standing( i ) ) return;
-			const sc = this.sc[ i ], y0 = this.y[ i ];
-			const dx = pos.x - this.x[ i ], dz = pos.z - this.z[ i ];
+			if ( ! this.chunkStanding( c, i ) ) return;
+			const sc = c.sc[ i ], y0 = c.y[ i ];
+			const dx = pos.x - c.x[ i ], dz = pos.z - c.z[ i ];
 			const hd = Math.hypot( dx, dz );
 			// ствол
 			if ( speed >= trunkSpeed && pos.y > y0 - radius && pos.y < y0 + TRUNK_H * 1.15 * sc && hd < radius + 0.28 * sc ) {
 
-				if ( this.fell( i, vel.x, vel.z, speed ) ) damp = Math.min( damp, 0.8 );
+				if ( this.fellInChunk( c, i, vel.x, vel.z, speed ) ) damp = Math.min( damp, 0.8 );
 				return;
 
 			}
@@ -285,7 +529,7 @@ export class TreeSet {
 			const cy = y0 + CROWN_Y * sc, cr = CROWN_R * 0.8 * sc;
 			if ( speed >= crownSpeed && Math.hypot( hd, ( pos.y - cy ) / 1.4 ) < radius + cr ) {
 
-				if ( this.fell( i, vel.x, vel.z, speed * 0.7 ) ) damp = Math.min( damp, 0.9 );
+				if ( this.fellInChunk( c, i, vel.x, vel.z, speed * 0.7 ) ) damp = Math.min( damp, 0.9 );
 
 			}
 
@@ -297,21 +541,21 @@ export class TreeSet {
 	// Удар клинком: отрезок a→b, рука движется со скоростью vel (м/с, в мире)
 	slash( a: THREE.Vector3, b: THREE.Vector3, vel: THREE.Vector3, minSpeed = 2.5 ) {
 
-		if ( ! this.count || ! this.group.visible ) return 0;
+		if ( ! this.chunks.size || ! this.group.visible ) return 0;
 		const speed = vel.length();
 		if ( speed < minSpeed ) return 0;
 		let cut = 0;
 		const cx = ( a.x + b.x ) / 2, cz = ( a.z + b.z ) / 2;
 		const r = a.distanceTo( b ) / 2 + 1;
-		this.near( cx, cz, r, ( i ) => {
+		this.nearChunked( cx, cz, r, ( c, i ) => {
 
-			if ( ! this.standing( i ) ) return;
-			const sc = this.sc[ i ];
-			_a.set( this.x[ i ], this.y[ i ] + 0.2, this.z[ i ] );
-			_b.set( this.x[ i ], this.y[ i ] + TRUNK_H * sc, this.z[ i ] );
+			if ( ! this.chunkStanding( c, i ) ) return;
+			const sc = c.sc[ i ];
+			_a.set( c.x[ i ], c.y[ i ] + 0.2, c.z[ i ] );
+			_b.set( c.x[ i ], c.y[ i ] + TRUNK_H * sc, c.z[ i ] );
 			if ( segSegDist( a, b, _a, _b ) < 0.28 * sc + 0.06 ) {
 
-				if ( this.fell( i, vel.x, vel.z, Math.max( 6, speed * 3 ) ) ) cut ++;
+				if ( this.fellInChunk( c, i, vel.x, vel.z, Math.max( 6, speed * 3 ) ) ) cut ++;
 
 			}
 
@@ -325,46 +569,50 @@ export class TreeSet {
 
 		this.time += dt;
 		const g = 9.81;
-		for ( const [ i, f ] of this.falling ) {
+		for ( const c of this.chunks.values() ) {
 
-			// перевёрнутый маятник: чем ниже наклон, тем быстрее падает
-			f.rate += ( 1.5 * g / f.L ) * Math.sin( Math.max( f.angle, 0.02 ) ) * dt;
-			f.angle += f.rate * dt;
-			const maxA = 1.42;
-			if ( f.angle >= maxA ) {
+			for ( const [ i, f ] of c.falling ) {
 
-				f.angle = maxA;
-				if ( ! f.bounced ) {
+				// перевёрнутый маятник: чем ниже наклон, тем быстрее падает
+				f.rate += ( 1.5 * g / f.L ) * Math.sin( Math.max( f.angle, 0.02 ) ) * dt;
+				f.angle += f.rate * dt;
+				const maxA = 1.42;
+				if ( f.angle >= maxA ) {
 
-					f.bounced = true;
-					f.rate = - f.rate * 0.18;
-					this.onLand?.( _p.set( this.x[ i ] + f.dir.x * f.L * 0.6, this.y[ i ], this.z[ i ] + f.dir.z * f.L * 0.6 ) );
+					f.angle = maxA;
+					if ( ! f.bounced ) {
 
-				} else {
+						f.bounced = true;
+						f.rate = - f.rate * 0.18;
+						this.onLand?.( _p.set( c.x[ i ] + f.dir.x * f.L * 0.6, c.y[ i ], c.z[ i ] + f.dir.z * f.L * 0.6 ) );
 
-					this.falling.delete( i );
-					this.down.set( i, { t: this.time, dir: f.dir } );
-					this.mesh[ i ].computeBoundingSphere();
+					} else {
+
+						c.falling.delete( i );
+						c.down.set( i, { t: this.time, dir: f.dir } );
+						c.mesh[ i ].computeBoundingSphere();
+
+					}
 
 				}
 
+				this.writeChunkMatrix( c, i, f.dir, f.angle );
+
 			}
 
-			this.writeMatrix( i, f.dir, f.angle );
+			// встают, когда далеко и прошло время
+			if ( viewer && c.down.size ) {
 
-		}
+				for ( const [ i, d ] of c.down ) {
 
-		// встают, когда далеко и прошло время
-		if ( viewer && this.down.size ) {
+					if ( c.removed[ i ] ) continue;
+					if ( this.time - d.t < 6 ) continue;
+					if ( Math.hypot( viewer.x - c.x[ i ], viewer.z - c.z[ i ] ) < this.restoreDist ) continue;
+					c.down.delete( i );
+					this.writeChunkMatrix( c, i, null, 0 );
+					c.mesh[ i ].computeBoundingSphere();
 
-			for ( const [ i, d ] of this.down ) {
-
-				if ( this.removed[ i ] ) continue;
-				if ( this.time - d.t < 6 ) continue;
-				if ( Math.hypot( viewer.x - this.x[ i ], viewer.z - this.z[ i ] ) < this.restoreDist ) continue;
-				this.down.delete( i );
-				this.writeMatrix( i, null, 0 );
-				this.mesh[ i ].computeBoundingSphere();
+				}
 
 			}
 
@@ -375,16 +623,41 @@ export class TreeSet {
 	// Поднять все сразу (кнопка в меню, смена карты)
 	restoreAll() {
 
-		for ( const i of [ ...this.falling.keys(), ...this.down.keys() ] ) {
+		for ( const c of this.chunks.values() ) {
 
-			if ( this.removed[ i ] ) continue;
-			this.writeMatrix( i, null, 0 );
-			this.mesh[ i ].computeBoundingSphere();
+			for ( const i of [ ...c.falling.keys(), ...c.down.keys() ] ) {
+
+				if ( c.removed[ i ] ) continue;
+				this.writeChunkMatrix( c, i, null, 0 );
+				c.mesh[ i ].computeBoundingSphere();
+
+			}
+
+			c.falling.clear();
+			c.down.clear();
 
 		}
 
-		this.falling.clear();
-		this.down.clear();
+	}
+
+	dispose() {
+
+		for ( const c of this.chunks.values() ) {
+
+			for ( const m of c.meshes ) {
+
+				this.group.remove( m );
+				m.dispose();
+
+			}
+
+			c.meshes = [];
+
+		}
+
+		this.chunks.clear();
+		this.removedKeys.clear();
+		this.removedCircles = [];
 
 	}
 

@@ -322,6 +322,8 @@ function buildingInRadius( b: BuildingSpec, cx: number, cz: number, radius: numb
 
 }
 
+import type { RemovedBuildings } from './world.ts';
+
 export interface WorldEditorsConfig {
 	group: THREE.Group;
 	collision: CollisionWorld;
@@ -333,6 +335,7 @@ export interface WorldEditorsConfig {
 	craters: CraterUniforms;
 	anisotropy: number;
 	onBuildingCountChange?: ( count: number ) => void;
+	removeBuildings?: ( x: number, z: number, radius: number ) => RemovedBuildings;
 }
 
 // Общие методы редактирования мира (здания, деревья, кратеры) для testCity и osmWorld
@@ -343,6 +346,8 @@ export function createWorldEditors( cfg: WorldEditorsConfig ) {
 
 	return {
 		removeBuildingsInRadius( x: number, z: number, radius: number ) {
+
+			if ( cfg.removeBuildings ) return cfg.removeBuildings( x, z, radius );
 
 			const kept: BuildingSpec[] = [];
 			const removed: BuildingSpec[] = [];

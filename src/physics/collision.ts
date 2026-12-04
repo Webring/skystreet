@@ -53,6 +53,7 @@ export class CollisionWorld {
 	meshes: Set<THREE.Mesh>;
 	ground: HeightField | null;
 	bounds: { minX: number; maxX: number; minZ: number; maxZ: number; maxY?: number } | null;
+	loadedRadius?: number;
 
 	constructor() {
 
