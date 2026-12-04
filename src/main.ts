@@ -23,6 +23,8 @@ import { ModManager } from './mods/manager.ts';
 import { formatKeyLabel } from './mods/api.ts';
 import { downloadMod } from './mods/store.ts';
 import type { ModManifest } from './mods/format.ts';
+import { parseGitHubRepo, repoGitHubUrl, type RepoItem } from './repos/format.ts';
+import { addRepo, downloadRepoItem, loadRepos, refreshRepo, removeRepo, type SavedRepo } from './repos/store.ts';
 import { VehicleManager } from './vehicles/manager.ts';
 import type { Vehicle, VehicleFx } from './vehicles/vehicles.ts';
 import { BUILTIN_MODS } from './builtin/index.ts';
@@ -72,6 +74,12 @@ interface GameDebug {
 		runAction( id: string ): boolean;
 		installFromUrl( url: string ): Promise<ModManifest | null>;
 		setEnabled( id: string, on: boolean ): Promise<boolean>;
+	};
+	repos: {
+		list(): SavedRepo[];
+		add( input: string ): Promise<SavedRepo>;
+		remove( slug: string ): SavedRepo[];
+		refresh( slug: string ): Promise<SavedRepo>;
 	};
 	worldInfo(): {
 		id: string; name?: string; buildings?: number; attribution?: string;
@@ -165,6 +173,8 @@ const ui = {
 	menu: $( 'menu' ), status: $( 'status' ), enterVR: $<HTMLButtonElement>( 'enter-vr' ), playPC: $<HTMLButtonElement>( 'play-pc' ),
 	hud: $( 'hud' ), cross: $( 'cross' ), attribution: $( 'attribution' ), comfort: $<HTMLInputElement>( 'comfort' ),
 	modAdd: $<HTMLDetailsElement>( 'mod-add' ), modUrl: $<HTMLInputElement>( 'mod-url' ),
+	repoSection: $( 'repos-section' ), repoSlug: $<HTMLInputElement>( 'repo-slug' ),
+	repoAddGo: $<HTMLButtonElement>( 'repo-add-go' ), repos: $( 'repos' ),
 	journalOn: $<HTMLInputElement>( 'journal-on' ), journalStatus: $( 'journal-status' ),
 	journalDownload: $<HTMLButtonElement>( 'journal-download' ), journalClear: $<HTMLButtonElement>( 'journal-clear' ),
 };
@@ -516,6 +526,30 @@ async function loadWorld() {
 			runAction: ( id: string ) => modManager.runAction( id ),
 			installFromUrl: ( url: string ) => addMod( () => downloadMod( url ), 'Скачиваю мод' ),
 			setEnabled: ( id: string, on: boolean ) => modManager.setEnabled( id, on ),
+		},
+		repos: {
+			list: () => loadRepos(),
+			add: async ( input: string ) => {
+
+				const r = await addRepo( input );
+				refreshRepos();
+				return r;
+
+			},
+			remove: ( slug: string ) => {
+
+				const r = removeRepo( slug );
+				refreshRepos();
+				return r;
+
+			},
+			refresh: async ( slug: string ) => {
+
+				const r = await refreshRepo( slug );
+				refreshRepos();
+				return r;
+
+			},
 		},
 		worldInfo: () => ( {
 			id: worldId, name: world?.name, buildings: world?.buildingCount, attribution: world?.attribution,
@@ -1004,6 +1038,7 @@ async function refreshMaps() {
 
 	}
 	if ( menu.open ) menu.setState( menuState() );
+	refreshRepos();
 
 }
 
@@ -1126,11 +1161,14 @@ function refreshMods() {
 			el( 'span', 'text', el( 'span', 'title', 'Модов нет' ), el( 'span', 'meta', 'Добавь файл .flymod или ссылку ниже' ) ),
 		);
 		box.append( empty );
-		return;
+
+	} else {
+
+		for ( const m of list ) box.append( modCard( m ) );
 
 	}
 
-	for ( const m of list ) box.append( modCard( m ) );
+	refreshRepos();
 
 }
 
@@ -1169,6 +1207,303 @@ document.getElementById( 'mod-url-go' )?.addEventListener( 'click', async () => 
 	const url = ui.modUrl.value.trim();
 	if ( ! url ) return;
 	await addMod( () => downloadMod( url, ( f ) => setStatus( `Скачиваю мод: ${Math.round( f * 100 )}%` ) ), 'Скачиваю мод' );
+
+} );
+
+// ---------- Репозитории карт и модов на GitHub ----------
+const repoDownloading = new Map<string, number>();
+const repoRefreshing = new Set<string>();
+const repoItemKey = ( slug: string, item: RepoItem ) => `${slug.toLowerCase()}:${item.type}:${item.id}`;
+
+function countWord( n: number, one: string, few: string, many: string ) {
+
+	const mod100 = n % 100;
+	const mod10 = n % 10;
+	if ( mod100 >= 11 && mod100 <= 19 ) return `${n} ${many}`;
+	if ( mod10 === 1 ) return `${n} ${one}`;
+	if ( mod10 >= 2 && mod10 <= 4 ) return `${n} ${few}`;
+	return `${n} ${many}`;
+
+}
+
+function formatRepoDate( ts: number ) {
+
+	return new Date( ts ).toLocaleString( 'ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } );
+
+}
+
+async function installRepoItem( slug: string, item: RepoItem ) {
+
+	const key = repoItemKey( slug, item );
+	if ( repoDownloading.has( key ) ) return;
+	repoDownloading.set( key, 0 );
+	refreshRepos();
+
+	try {
+
+		setStatus( `Скачиваю «${item.title}»…` );
+		const blob = await downloadRepoItem( slug, item, ( f ) => {
+
+			repoDownloading.set( key, f );
+			const pct = Math.round( f * 100 );
+			setStatus( `Скачиваю «${item.title}»: ${pct}%` );
+			const btn = ui.repos.querySelector<HTMLButtonElement>( `button[data-repo-item="${CSS.escape( key )}"]` );
+			if ( btn ) btn.textContent = `${pct}%`;
+
+		} );
+
+		if ( item.type === 'map' ) {
+
+			setStatus( 'Проверяю карту…' );
+			const m = await installMap( blob, { sha256: item.sha256, sourceRepo: slug, expectedId: item.id } );
+			repoDownloading.delete( key );
+			await refreshMaps();
+			setStatus( `Карта «${m.title}» установлена` );
+
+		} else {
+
+			setStatus( 'Проверяю мод…' );
+			const m = await modManager.installBlob( blob, { enabled: true, sha256: item.sha256, sourceRepo: slug, expectedId: item.id } );
+			repoDownloading.delete( key );
+			refreshMods();
+			setStatus( `Мод «${m.title}» установлен` );
+
+		}
+
+	} catch ( e ) {
+
+		repoDownloading.delete( key );
+		refreshRepos();
+		console.error( e );
+		setStatus( '⚠ Не удалось установить: ' + ( e as Error ).message );
+
+	}
+
+}
+
+function refreshRepos() {
+
+	const box = ui.repos;
+	if ( ! box ) return;
+	const repos = loadRepos();
+	box.innerHTML = '';
+
+	if ( ! repos.length ) {
+
+		box.append( el( 'div', 'repo-empty',
+			el( 'span', 'icon', 'public' ),
+			'Репозитории не подключены · Введи username/repo на GitHub выше',
+		) );
+		return;
+
+	}
+
+	const modsList = modManager.list();
+
+	for ( const repo of repos ) {
+
+		const card = el( 'div', 'repo-box' );
+		const manifest = repo.manifest;
+		const items = manifest?.items || [];
+		const mapsCount = items.filter( ( it ) => it.type === 'map' ).length;
+		const modsCount = items.filter( ( it ) => it.type === 'mod' ).length;
+
+		const metaParts = [ repo.slug ];
+		if ( manifest ) {
+
+			const counts: string[] = [];
+			if ( mapsCount ) counts.push( countWord( mapsCount, 'карта', 'карты', 'карт' ) );
+			if ( modsCount ) counts.push( countWord( modsCount, 'мод', 'мода', 'модов' ) );
+			if ( ! counts.length ) counts.push( 'пусто' );
+			metaParts.push( counts.join( ' · ' ) );
+
+		}
+
+		if ( repo.fetchedAt ) metaParts.push( formatRepoDate( repo.fetchedAt ) );
+
+		const titleEl = el( 'span', 'title', manifest?.title || repo.slug );
+		const metaEl = el( 'span', 'meta', metaParts.join( ' · ' ) );
+		const textEl = el( 'span', 'text', titleEl, metaEl );
+
+		const ghLink = document.createElement( 'a' );
+		ghLink.className = 'icon-btn';
+		ghLink.href = repoGitHubUrl( repo.slug );
+		ghLink.target = '_blank';
+		ghLink.rel = 'noopener';
+		ghLink.title = 'Открыть на GitHub';
+		ghLink.append( el( 'span', 'icon', 'public' ) );
+
+		const refreshBtn = el( 'button', 'icon-btn', el( 'span', 'icon', 'restart_alt' ) ) as HTMLButtonElement;
+		refreshBtn.title = 'Обновить каталог';
+		refreshBtn.disabled = repoRefreshing.has( repo.slug.toLowerCase() );
+		refreshBtn.addEventListener( 'click', async () => {
+
+			const slugKey = repo.slug.toLowerCase();
+			if ( repoRefreshing.has( slugKey ) ) return;
+			repoRefreshing.add( slugKey );
+			refreshRepos();
+			setStatus( `Обновляю каталог ${repo.slug}…` );
+			try {
+
+				const updated = await refreshRepo( repo.slug );
+				setStatus( updated.error ? `⚠ ${updated.error}` : `Каталог ${repo.slug} обновлён` );
+
+			} catch ( e ) {
+
+				setStatus( '⚠ ' + ( e as Error ).message );
+
+			} finally {
+
+				repoRefreshing.delete( slugKey );
+				refreshRepos();
+
+			}
+
+		} );
+
+		const delBtn = el( 'button', 'icon-btn danger', el( 'span', 'icon', 'delete' ) ) as HTMLButtonElement;
+		delBtn.title = 'Удалить репозиторий';
+		delBtn.addEventListener( 'click', () => {
+
+			if ( ! confirm( `Удалить репозиторий ${repo.slug} из списка?` ) ) return;
+			removeRepo( repo.slug );
+			refreshRepos();
+
+		} );
+
+		const actionsEl = el( 'div', 'repo-actions', ghLink, refreshBtn, delBtn );
+		card.append( el( 'div', 'repo-head', textEl, actionsEl ) );
+
+		if ( repo.error ) {
+
+			card.append( el( 'p', 'repo-error', el( 'span', 'icon', 'warning' ), repo.error ) );
+
+		}
+
+		if ( manifest ) {
+
+			if ( modsCount > 0 ) {
+
+				card.append( el( 'p', 'mod-warn',
+					el( 'span', 'icon', 'warning' ),
+					'Моды выполняют JavaScript — проверяй исходники на GitHub перед установкой',
+				) );
+
+			}
+
+			const listEl = el( 'div', 'map-list' );
+			if ( ! items.length ) {
+
+				listEl.append( el( 'div', 'map-card mod-off',
+					el( 'span', 'tile', el( 'span', 'icon', 'info' ) ),
+					el( 'span', 'text', el( 'span', 'title', 'Каталог пуст' ), el( 'span', 'meta', 'В этом репозитории пока нет карт и модов' ) ),
+				) );
+
+			} else {
+
+				for ( const item of items ) {
+
+					const isMap = item.type === 'map';
+					const installed = isMap
+						? installedMaps.find( ( m ) => m.id === item.id )
+						: modsList.find( ( m ) => ! m.builtin && m.id === item.id );
+					const needsUpdate = !! ( installed?.sha256 && installed.sha256 !== item.sha256 );
+					const isInstalled = !! installed && ! needsUpdate;
+
+					const metaItem = [
+						isMap ? 'Карта' : 'Мод',
+						item.description,
+						item.author,
+						item.modVersion ? `v${item.modVersion}` : '',
+						mbText( item.size ),
+					].filter( Boolean ).join( ' · ' );
+
+					const key = repoItemKey( repo.slug, item );
+					const pct = repoDownloading.get( key );
+					const btn = document.createElement( 'button' );
+					btn.dataset.repoItem = key;
+
+					if ( pct !== undefined ) {
+
+						btn.className = needsUpdate ? 'btn tertiary' : 'btn filled';
+						btn.textContent = `${Math.round( pct * 100 )}%`;
+						btn.disabled = true;
+
+					} else if ( needsUpdate ) {
+
+						btn.className = 'btn tertiary';
+						btn.textContent = 'Обновить';
+						btn.addEventListener( 'click', () => installRepoItem( repo.slug, item ) );
+
+					} else if ( isInstalled ) {
+
+						btn.className = 'btn tonal';
+						btn.append( el( 'span', 'icon', 'check_circle' ), 'Установлено' );
+						btn.disabled = true;
+
+					} else {
+
+						btn.className = 'btn filled';
+						btn.textContent = 'Установить';
+						btn.addEventListener( 'click', () => installRepoItem( repo.slug, item ) );
+
+					}
+
+					listEl.append( el( 'div', 'map-card',
+						el( 'span', 'tile', el( 'span', 'icon', isMap ? 'map' : 'hub' ) ),
+						el( 'span', 'text', el( 'span', 'title', item.title ), el( 'span', 'meta', metaItem ) ),
+						btn,
+					) );
+
+				}
+
+			}
+
+			card.append( listEl );
+
+		}
+
+		box.append( card );
+
+	}
+
+}
+
+async function handleAddRepoInput() {
+
+	const raw = ui.repoSlug.value.trim();
+	if ( ! raw ) return;
+	ui.repoAddGo.disabled = true;
+	try {
+
+		setStatus( `Подключаю репозиторий…` );
+		const entry = await addRepo( raw );
+		ui.repoSlug.value = '';
+		refreshRepos();
+		setStatus( `Репозиторий ${entry.slug} добавлен` );
+
+	} catch ( e ) {
+
+		console.error( e );
+		setStatus( '⚠ ' + ( e as Error ).message );
+
+	} finally {
+
+		ui.repoAddGo.disabled = false;
+
+	}
+
+}
+
+ui.repoAddGo.addEventListener( 'click', handleAddRepoInput );
+ui.repoSlug.addEventListener( 'keydown', ( e ) => {
+
+	if ( e.key === 'Enter' ) {
+
+		e.preventDefault();
+		handleAddRepoInput();
+
+	}
 
 } );
 
@@ -2109,16 +2444,31 @@ async function startup() {
 
 	const safeMode = params.get( 'safemode' ) === '1';
 	const modUrl = params.get( 'mod' );
-	if ( modUrl ) {
+	const repoParam = params.get( 'repo' );
+	if ( modUrl || repoParam ) {
 
 		const url = new URL( location.href );
 		url.searchParams.delete( 'mod' );
+		url.searchParams.delete( 'repo' );
 		history.replaceState( null, '', url );
 
 	}
 
 	await modManager.startup( { safeMode } );
 	refreshMods();
+
+	const parsedRepoParam = repoParam ? parseGitHubRepo( repoParam ) : null;
+	const savedBefore = loadRepos();
+	if ( savedBefore.length ) {
+
+		// Мягко обновляем подключённые каталоги в фоне, не задерживая загрузку мира
+		void Promise.allSettled(
+			savedBefore
+				.filter( ( r ) => ! parsedRepoParam || r.slug.toLowerCase() !== parsedRepoParam.slug.toLowerCase() )
+				.map( ( r ) => refreshRepo( r.slug ) ),
+		).then( () => refreshRepos() );
+
+	}
 
 	await loadWorld();
 
@@ -2128,6 +2478,33 @@ async function startup() {
 		ui.modAdd.open = true;
 		setStatus( 'Ссылка на мод подставлена — проверь источник и нажми «Скачать»' );
 		( ui.modAdd.closest( '.section' ) ?? ui.modAdd ).scrollIntoView( { behavior: 'smooth', block: 'center' } );
+
+	}
+
+	if ( repoParam !== null ) {
+
+		ui.repoSection.scrollIntoView( { behavior: 'smooth', block: 'center' } );
+		if ( ! parsedRepoParam ) {
+
+			setStatus( '⚠ Некорректный параметр repo — нужен формат username/repo на GitHub' );
+
+		} else {
+
+			try {
+
+				setStatus( `Подключаю каталог ${parsedRepoParam.slug}…` );
+				const added = await addRepo( parsedRepoParam.slug );
+				refreshRepos();
+				setStatus( `Каталог ${added.slug} подключён` );
+
+			} catch ( e ) {
+
+				console.error( e );
+				setStatus( '⚠ ' + ( e as Error ).message );
+
+			}
+
+		}
 
 	}
 

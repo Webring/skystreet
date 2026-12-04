@@ -1,0 +1,77 @@
+# Переиспользуемый workflow для публикации каталога карт (.flymap) и модов (.flymod)
+# в отдельную orphan-ветку skystreet-repo.
+name: Publish Skystreet Repo
+
+on:
+  workflow_call:
+    inputs:
+      title:
+        description: 'Название каталога (перекрывает repo.config.json)'
+        required: false
+        type: string
+        default: ''
+      description:
+        description: 'Описание каталога (перекрывает repo.config.json)'
+        required: false
+        type: string
+        default: ''
+      branch:
+        description: 'Ветка для публикации каталога и собранных пакетов'
+        required: false
+        type: string
+        default: 'skystreet-repo'
+      skystreet_ref:
+        description: 'Ветка или тег Webring/skystreet со сборщиком'
+        required: false
+        type: string
+        default: 'main'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачать репозиторий автора
+        uses: actions/checkout@v7
+        with:
+          path: source
+
+      - name: Скачать сборщик Skystreet
+        uses: actions/checkout@v7
+        with:
+          repository: Webring/skystreet
+          ref: ${{ inputs.skystreet_ref }}
+          path: skystreet
+          fetch-depth: 1
+
+      - name: Установить Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: skystreet/package.json
+
+      - name: Собрать и проверить каталог
+        env:
+          REPO_TITLE: ${{ inputs.title }}
+          REPO_DESCRIPTION: ${{ inputs.description }}
+        run: |
+          bun skystreet/scripts/repo.ts build source -o dist-repo --title "$REPO_TITLE" --description "$REPO_DESCRIPTION"
+          bun skystreet/scripts/repo.ts check dist-repo
+
+      - name: Опубликовать каталог в orphan-ветку
+        env:
+          BRANCH: ${{ inputs.branch }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$BRANCH" ] || [[ "$BRANCH" == -* ]] || ! git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
+            echo "Некорректное имя ветки: $BRANCH" >&2
+            exit 1
+          fi
+          cd dist-repo
+          git init -b "$BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update $BRANCH"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${BRANCH}"

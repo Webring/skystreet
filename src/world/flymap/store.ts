@@ -2,7 +2,17 @@ import { openFlymap } from './package.ts';
 import type { Manifest } from './format.ts';
 
 // Запись в базе: файл карты и сведения для списка
-export interface StoredMap { id: string; title: string; description: string; size: number; added: number; version: number; blob: Blob }
+export interface StoredMap {
+	id: string;
+	title: string;
+	description: string;
+	size: number;
+	added: number;
+	version: number;
+	sha256?: string;
+	sourceRepo?: string;
+	blob: Blob;
+}
 export type MapSummary = Omit<StoredMap, 'blob'>;
 
 // Установленные карты хранятся в IndexedDB этого браузера (на Quest — в памяти шлема): сам файл .flymap
@@ -39,7 +49,16 @@ async function tx<T>( mode: IDBTransactionMode, fn: ( store: IDBObjectStore ) =>
 
 }
 
-const summary = ( r: StoredMap ): MapSummary => ( { id: r.id, title: r.title, description: r.description, size: r.size, added: r.added, version: r.version } );
+const summary = ( r: StoredMap ): MapSummary => ( {
+	id: r.id,
+	title: r.title,
+	description: r.description,
+	size: r.size,
+	added: r.added,
+	version: r.version,
+	...( r.sha256 ? { sha256: r.sha256 } : {} ),
+	...( r.sourceRepo ? { sourceRepo: r.sourceRepo } : {} ),
+} );
 
 export async function listMaps() {
 
@@ -70,15 +89,31 @@ export async function deleteMap( id: string ) {
 }
 
 // Проверить и сохранить пакет. Карта с тем же id заменяется. Возвращает manifest.
-export async function installMap( blob: Blob ): Promise<Manifest> {
+export async function installMap( blob: Blob, meta?: { sha256?: string; sourceRepo?: string; expectedId?: string } ): Promise<Manifest> {
 
 	const pkg = await openFlymap( blob );
 	const m = pkg.manifest;
+	if ( meta?.expectedId !== undefined && m.id !== meta.expectedId ) {
+
+		throw new Error( `id карты в архиве («${m.id}») не совпадает с каталогом («${meta.expectedId}»)` );
+
+	}
 	// сохраняем ровно этот файл (File → Blob, чтобы не зависеть от выбранного файла на диске)
 	const copy = blob instanceof File ? new Blob( [ blob ], { type: 'application/zip' } ) : blob;
+	const record: StoredMap = {
+		id: m.id,
+		title: m.title,
+		description: m.description || '',
+		size: blob.size,
+		added: Date.now(),
+		version: m.version,
+		blob: copy,
+	};
+	if ( meta?.sha256 ) record.sha256 = meta.sha256;
+	if ( meta?.sourceRepo ) record.sourceRepo = meta.sourceRepo;
 	try {
 
-		await tx( 'readwrite', ( s ) => s.put( { id: m.id, title: m.title, description: m.description || '', size: blob.size, added: Date.now(), version: m.version, blob: copy } ) );
+		await tx( 'readwrite', ( s ) => s.put( record ) );
 
 	} catch ( e ) {
 

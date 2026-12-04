@@ -17,6 +17,7 @@
     "features": "bun tools/features.ts https://localhost:4173 test",
     "flymap": "bun scripts/flymap.ts",
     "flymod": "bun scripts/flymod.ts",
+    "repo": "bun scripts/repo.ts",
     "map": "bun scripts/build-osm-map.ts"
   },
   "dependencies": {

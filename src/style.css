@@ -286,6 +286,50 @@ html, body {
 }
 .mod-warn .icon { color: var(--md-sys-color-primary); font-size: 20px; }
 .mod-warn code { white-space: nowrap; flex-shrink: 0; padding: 1px 6px; border-radius: var(--md-shape-xs); background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface); }
+
+/* ---------- Репозитории ---------- */
+.repo-list { display: flex; flex-direction: column; gap: 12px; }
+.repo-box {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 16px;
+	border-radius: var(--md-shape-xl);
+	background: var(--md-sys-color-surface-container);
+}
+.repo-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.repo-head .text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.repo-head .title { font: 600 18px/24px var(--md-font); }
+.repo-head .meta { font-size: 13px; line-height: 18px; color: var(--md-sys-color-on-surface-variant); }
+.repo-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.repo-empty {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 16px 20px;
+	border-radius: var(--md-shape-xl);
+	background: var(--md-sys-color-surface-container);
+	color: var(--md-sys-color-on-surface-variant);
+	font-size: 14px;
+	line-height: 20px;
+}
+.repo-empty .icon { color: var(--md-sys-color-tertiary); }
+.repo-error {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 0;
+	padding: 10px 14px;
+	border-radius: var(--md-shape-md);
+	background: var(--md-sys-color-error-container);
+	color: var(--md-sys-color-on-error-container);
+	font-size: 13px;
+	line-height: 18px;
+}
+.repo-error .icon { font-size: 20px; }
+.repo-box .map-card { cursor: default; }
+.repo-box .map-card::after { display: none; }
+.repo-box .map-card .btn { flex: none; }
 .map-card {
 	position: relative;
 	display: flex;

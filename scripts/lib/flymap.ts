@@ -46,6 +46,33 @@ export function writePackage( out: string, manifest: Manifest, files: PackageFil
 
 }
 
+export function packMapDir( dir: string, out: string ) {
+
+	const manifestPath = path.join( dir, MANIFEST );
+	if ( ! fs.existsSync( manifestPath ) ) throw new Error( `в ${dir} нет manifest.json` );
+	const manifest = JSON.parse( fs.readFileSync( manifestPath, 'utf8' ) ) as Manifest;
+	const files: PackageFiles = new Map();
+	const walk = ( d: string ) => {
+
+		for ( const f of fs.readdirSync( d, { withFileTypes: true } ) ) {
+
+			if ( f.name.startsWith( '.' ) ) continue;
+			const full = path.join( d, f.name );
+			const rel = path.relative( dir, full ).split( path.sep ).join( '/' );
+			if ( f.isDirectory() ) walk( full );
+			else if ( f.isFile() && rel !== MANIFEST ) files.set( rel, { file: full } );
+
+		}
+
+	};
+
+	walk( dir );
+	fs.mkdirSync( path.dirname( path.resolve( out ) ), { recursive: true } );
+	const size = writePackage( out, manifest, files );
+	return { size, count: files.size + 1, manifest };
+
+}
+
 // XYZ-тайлы в папке dir/{z}/{x}/{y}.{ext}, которые задевают квадрат карты.
 // scheme 'tms' — y снизу (gdal2tiles); в пакет пишем всегда как xyz.
 export interface TileFile { z: number; x: number; y: number; ext: string; file: string }
