@@ -1,12 +1,14 @@
 // Сценарии режимов через настоящий игровой цикл (ввод ПК → физика → тросы → HUD) + скриншоты.
-import puppeteer from 'puppeteer-core';
+import fs from 'node:fs';
+import { launchBrowser } from './browser.ts';
 
 // Код в page.evaluate выполняется в браузере и работает с внутренностями игры (window.__game) — там без строгих типов
 declare const window: Window & { __game: any; __ready?: boolean };
 const base = process.argv[2] || 'https://localhost:4173';
 const world = process.argv[3] || 'test';
 const out = process.env.SHOTS || 'tools/shots';
-const browser = await puppeteer.launch({ executablePath: process.env.CHROME, headless: true, acceptInsecureCerts: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+fs.mkdirSync(out, { recursive: true });
+const browser = await launchBrowser();
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 720 });
 const errors = [];
@@ -89,5 +91,15 @@ results.batGlide = await state();
 await page.screenshot({ path: `${out}/${world}-bat.png` });
 
 console.log(JSON.stringify(results, null, 1));
-console.log(errors.length ? 'ОШИБКИ: ' + errors.join('\n') : 'ошибок нет');
+const checks: [boolean, string][] = [
+	[results.odmClimb > 1, `odmClimb=${results.odmClimb} <= 1`],
+	[results.spider?.speedKmh > 10, `spider.speedKmh=${results.spider?.speedKmh} <= 10`],
+	[results.flight?.speedKmh > 50, `flight.speedKmh=${results.flight?.speedKmh} <= 50`],
+	[results.flightHover?.speedKmh < results.flight?.speedKmh, `flightHover=${results.flightHover?.speedKmh} >= flight=${results.flight?.speedKmh}`],
+	[results.batGrapple?.speedKmh > 20, `batGrapple.speedKmh=${results.batGrapple?.speedKmh} <= 20`],
+	[results.batGlide?.speedKmh > 30, `batGlide.speedKmh=${results.batGlide?.speedKmh} <= 30`],
+];
+for (const [ok, msg] of checks) if (!ok) errors.push('проверка: ' + msg);
+console.log(errors.length ? 'ОШИБКИ:\n' + errors.join('\n') : 'ошибок нет');
 await browser.close();
+if (errors.length) process.exit(1);

@@ -320,3 +320,76 @@ export async function checkRepo( target: string ) {
 	return { manifest, errors, warnings };
 
 }
+
+function listFiles( root: string, dir = root, out: string[] = [] ): string[] {
+
+	for ( const entry of fs.readdirSync( dir, { withFileTypes: true } ) ) {
+
+		if ( entry.name === '.git' ) continue;
+		const full = path.join( dir, entry.name );
+		if ( entry.isDirectory() ) listFiles( root, full, out );
+		else if ( entry.isFile() ) out.push( path.relative( root, full ).split( path.sep ).join( '/' ) );
+
+	}
+
+	return out.sort();
+
+}
+
+function canonicalJson( value: unknown ): string {
+
+	if ( Array.isArray( value ) ) return `[${value.map( canonicalJson ).join( ',' )}]`;
+	if ( value && typeof value === 'object' ) {
+
+		const obj = value as Record<string, unknown>;
+		const keys = Object.keys( obj ).filter( ( k ) => obj[ k ] !== undefined ).sort();
+		return `{${keys.map( ( k ) => `${JSON.stringify( k )}:${canonicalJson( obj[ k ] )}` ).join( ',' )}}`;
+
+	}
+
+	return JSON.stringify( value );
+
+}
+
+// Возвращает true, если состав и содержимое каталога в nextDir полностью совпадают с prevDir
+// (игнорируя только метку времени generated в repo.json).
+export function isCatalogUnchanged( prevDir: string, nextDir: string ): boolean {
+
+	if ( ! fs.existsSync( prevDir ) || ! fs.statSync( prevDir ).isDirectory() ) return false;
+	if ( ! fs.existsSync( nextDir ) || ! fs.statSync( nextDir ).isDirectory() ) return false;
+
+	const prevFiles = listFiles( prevDir );
+	const nextFiles = listFiles( nextDir );
+	if ( prevFiles.length !== nextFiles.length ) return false;
+	for ( let i = 0; i < prevFiles.length; i ++ ) if ( prevFiles[ i ] !== nextFiles[ i ] ) return false;
+	if ( ! nextFiles.includes( REPO_MANIFEST ) ) return false;
+
+	try {
+
+		const prevRaw = JSON.parse( fs.readFileSync( path.join( prevDir, REPO_MANIFEST ), 'utf8' ) ) as Record<string, unknown>;
+		const nextRaw = JSON.parse( fs.readFileSync( path.join( nextDir, REPO_MANIFEST ), 'utf8' ) ) as Record<string, unknown>;
+		if ( ! prevRaw || typeof prevRaw !== 'object' || Array.isArray( prevRaw ) ) return false;
+		if ( ! nextRaw || typeof nextRaw !== 'object' || Array.isArray( nextRaw ) ) return false;
+		const { generated: _pg, ...prevNorm } = prevRaw;
+		const { generated: _ng, ...nextNorm } = nextRaw;
+		if ( canonicalJson( prevNorm ) !== canonicalJson( nextNorm ) ) return false;
+
+	} catch {
+
+		return false;
+
+	}
+
+	for ( const rel of nextFiles ) {
+
+		if ( rel === REPO_MANIFEST ) continue;
+		const a = path.join( prevDir, rel );
+		const b = path.join( nextDir, rel );
+		if ( fs.statSync( a ).size !== fs.statSync( b ).size ) return false;
+		if ( sha256File( a ) !== sha256File( b ) ) return false;
+
+	}
+
+	return true;
+
+}

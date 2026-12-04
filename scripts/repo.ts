@@ -5,8 +5,10 @@
 //       собрать каталог из папок maps/ и mods/ (по умолчанию srcDir = ., outDir = dist-repo)
 //   bun run repo check [dir-or-repo.json]
 //       проверить repo.json, размеры, SHA-256 и пакеты (по умолчанию dist-repo)
+//   bun run repo unchanged <prevDir> <nextDir>
+//       код 0, если каталог не изменился (без учёта generated), иначе код 1
 import fs from 'node:fs';
-import { buildRepo, checkRepo } from './lib/repo.ts';
+import { buildRepo, checkRepo, isCatalogUnchanged } from './lib/repo.ts';
 
 const [ cmd, ...rest ] = process.argv.slice( 2 );
 const pos: string[] = [];
@@ -96,6 +98,19 @@ try {
 		for ( const e of errors ) console.error( '✖ ' + e );
 		if ( errors.length ) process.exitCode = 1;
 		else console.log( 'OK' );
+
+	} else if ( cmd === 'unchanged' && pos[ 0 ] && pos[ 1 ] ) {
+
+		if ( isCatalogUnchanged( pos[ 0 ], pos[ 1 ] ) ) {
+
+			console.log( 'Каталог не изменился' );
+
+		} else {
+
+			console.log( 'Каталог изменился' );
+			process.exitCode = 1;
+
+		}
 
 	} else {
 

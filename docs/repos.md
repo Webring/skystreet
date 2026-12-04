@@ -44,10 +44,6 @@ name: Skystreet Repo
 on:
   push:
     branches: [ main ]
-    paths:
-      - 'maps/**'
-      - 'mods/**'
-      - 'repo.config.json'
   workflow_dispatch:
 
 permissions:
@@ -60,7 +56,7 @@ jobs:
       title: 'My Catalog' # optional if set in repo.config.json
 ```
 
-On every push to `main`, GitHub Actions builds and validates all packages, computes `size` and SHA-256 hashes, and force-pushes a fresh orphan commit to the `skystreet-repo` branch so git history stays tiny.
+On every push to `main`, GitHub Actions builds and validates all packages, checks the 100 MB file limit and SHA-256 hashes, and force-pushes a fresh orphan commit to the `skystreet-repo` branch so git history stays tiny. You don't need a `paths` filter in your workflow: if the catalog contents haven't changed (for example, after editing `README.md`), pushing to `skystreet-repo` is skipped automatically. You can also add `pull_request:` to validate PRs without publishing.
 
 ## Connecting in the Game
 

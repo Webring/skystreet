@@ -29,9 +29,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: publish-repo-${{ inputs.branch }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Скачать репозиторий автора
         uses: actions/checkout@v7
@@ -58,8 +63,19 @@ jobs:
         run: |
           bun skystreet/scripts/repo.ts build source -o dist-repo --title "$REPO_TITLE" --description "$REPO_DESCRIPTION"
           bun skystreet/scripts/repo.ts check dist-repo
+          oversized=0
+          while IFS= read -r -d '' f; do
+            sz=$(wc -c < "$f")
+            if [ "$sz" -ge 104857600 ]; then
+              mb=$(( sz / 1048576 ))
+              echo "Файл превышает лимит GitHub 100 МБ: ${f#dist-repo/} (${mb} МБ)" >&2
+              oversized=1
+            fi
+          done < <(find dist-repo -type f -print0)
+          if [ "$oversized" -ne 0 ]; then exit 1; fi
 
       - name: Опубликовать каталог в orphan-ветку
+        if: github.event_name != 'pull_request'
         env:
           BRANCH: ${{ inputs.branch }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -67,6 +83,12 @@ jobs:
           if [ -z "$BRANCH" ] || [[ "$BRANCH" == -* ]] || ! git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
             echo "Некорректное имя ветки: $BRANCH" >&2
             exit 1
+          fi
+          rm -rf prev-repo
+          git clone --depth=1 --single-branch --branch "$BRANCH" "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" prev-repo >/dev/null 2>&1 || true
+          if [ -d prev-repo ] && bun skystreet/scripts/repo.ts unchanged prev-repo dist-repo; then
+            echo "Каталог не изменился — публикация в ветку $BRANCH пропущена"
+            exit 0
           fi
           cd dist-repo
           git init -b "$BRANCH"

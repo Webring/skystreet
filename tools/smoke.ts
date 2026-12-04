@@ -1,8 +1,8 @@
 // Дымовой тест в настоящем браузере (Firefox headless): грузим карту, проверяем отсутствие ошибок,
 // гоняем физику с реальной геометрией и делаем скриншоты.
 // bun tools/smoke.ts https://localhost:4173 test [id карты из maps/ …]
-import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
+import { launchBrowser } from './browser.ts';
 
 // Код в page.evaluate выполняется в браузере и работает с внутренностями игры (window.__game) — там без строгих типов
 declare const window: Window & { __game: any; __ready?: boolean };
@@ -12,16 +12,8 @@ const worlds = process.argv.slice( 3 ).length ? process.argv.slice( 3 ) : [ 'tes
 const outDir = process.env.SHOTS || 'tools/shots';
 fs.mkdirSync( outDir, { recursive: true } );
 
-// Нужен браузер с WebGL. На машине без GPU — Chrome headless shell (программный SwiftShader):
-// CHROME=/путь/к/chrome-headless-shell bun tools/smoke.ts
-const browser = process.env.CHROME
-	? await puppeteer.launch( {
-		executablePath: process.env.CHROME,
-		headless: true,
-		acceptInsecureCerts: true,
-		args: [ '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--window-size=1280,720' ],
-	} )
-	: await puppeteer.launch( { browser: 'firefox', executablePath: '/usr/bin/firefox', headless: true, acceptInsecureCerts: true } );
+// Нужен браузер с WebGL. На машине без GPU — Chrome headless (программный SwiftShader)
+const browser = await launchBrowser( [ '--window-size=1280,720' ] );
 
 let failed = false;
 for ( const w of worlds ) {
@@ -89,6 +81,9 @@ for ( const w of worlds ) {
 
 	} );
 	console.log( report );
+	if ( ( report.triangles as number ) <= 0 ) errors.push( 'triangles <= 0' );
+	if ( ( report.speedKmh as number ) <= 0 ) errors.push( 'flight speedKmh <= 0' );
+	if ( w === 'test' && String( report.hookTargets ).startsWith( '0/' ) ) errors.push( 'нет целей для гарпуна со старта' );
 
 	// Скриншоты: со старта и вниз
 	for ( const v of [ { name: 'spawn', yaw: 0, pitch: - 0.1 }, { name: 'look-down', yaw: 0.8, pitch: - 0.6 } ] ) {
@@ -120,6 +115,54 @@ for ( const w of worlds ) {
 		console.log( 'ОШИБКИ:\n' + errors.join( '\n' ) );
 
 	} else console.log( 'ошибок в консоли нет' );
+
+	await page.close();
+
+}
+
+// Проверка конструктора карт (/mapmaker/) без внешних сетевых запросов (тайлы OSM подменяем заглушкой)
+{
+
+	const page = await browser.newPage();
+	await page.setViewport( { width: 1280, height: 720 } );
+	const errors: string[] = [];
+	page.on( 'pageerror', ( e ) => errors.push( 'pageerror: ' + ( e as Error ).message ) );
+	page.on( 'console', ( m ) => {
+
+		if ( m.type() === 'error' ) errors.push( 'console: ' + m.text() );
+
+	} );
+	const baseOrigin = new URL( base ).origin;
+	const blankPng = Buffer.from( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64' );
+	await page.setRequestInterception( true );
+	page.on( 'request', ( req ) => {
+
+		if ( new URL( req.url() ).origin !== baseOrigin ) {
+
+			void req.respond( { status: 200, contentType: 'image/png', body: blankPng } );
+
+		} else {
+
+			void req.continue();
+
+		}
+
+	} );
+	await page.goto( `${base}/mapmaker/`, { waitUntil: 'load' } );
+	await page.waitForSelector( '#map.leaflet-container', { timeout: 30000 } );
+	const info = await page.evaluate( () => ( {
+		sizeValue: document.getElementById( 'size-value' )?.textContent?.trim() || '',
+		hasBuild: Boolean( document.getElementById( 'build' ) ),
+	} ) );
+	console.log( '\n[mapmaker]', info );
+	if ( ! info.sizeValue || ! info.hasBuild ) errors.push( 'конструктор карт не инициализировался' );
+	await page.screenshot( { path: `${outDir}/mapmaker.png` } );
+	if ( errors.length ) {
+
+		failed = true;
+		console.log( 'ОШИБКИ [mapmaker]:\n' + errors.join( '\n' ) );
+
+	} else console.log( 'ошибок в консоли нет [mapmaker]' );
 
 	await page.close();
 
