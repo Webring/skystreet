@@ -33,7 +33,8 @@ export function writePackage( out: string, manifest: Manifest, files: PackageFil
 	const tmp = out + '.part';
 	const zip = new ZipWriter( tmp );
 	zip.add( MANIFEST, JSON.stringify( manifest, null, '\t' ) );
-	for ( const [ name, v ] of files ) {
+	const sorted = [ ...files.entries() ].sort( ( [ a ], [ b ] ) => ( a < b ? - 1 : a > b ? 1 : 0 ) );
+	for ( const [ name, v ] of sorted ) {
 
 		if ( Buffer.isBuffer( v ) || typeof v === 'string' ) zip.add( name, v );
 		else zip.addFile( name, v.file );

@@ -45,7 +45,8 @@ export function packModDir( dir: string, out: string ) {
 	const tmp = out + '.part';
 	const zip = new ZipWriter( tmp );
 	zip.add( MANIFEST, JSON.stringify( manifest, null, '\t' ) );
-	for ( const [ name, full ] of files ) zip.addFile( name, full );
+	const sorted = [ ...files.entries() ].sort( ( [ a ], [ b ] ) => ( a < b ? - 1 : a > b ? 1 : 0 ) );
+	for ( const [ name, full ] of sorted ) zip.addFile( name, full );
 	const size = zip.close();
 	fs.renameSync( tmp, out );
 	return { size, count: files.size + 1, manifest };

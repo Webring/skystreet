@@ -5,11 +5,15 @@ import zlib from 'node:zlib';
 
 const LIMIT = 0xfffffff0; // без ZIP64: архив до 4 ГБ
 
+// Фиксированная DOS-метка 1980-01-01 00:00:00 — чтобы повторная упаковка одних и тех же файлов
+// давала байт-в-байт одинаковый архив и стабильный SHA-256 (важно для каталогов и кэша CDN).
+const FIXED_STAMP = { time: 0, date: ( 1 << 5 ) | 1 };
+
 function dosTime( d: Date ) {
 
 	return {
-		time: ( d.getHours() << 11 ) | ( d.getMinutes() << 5 ) | ( d.getSeconds() >> 1 ),
-		date: ( ( d.getFullYear() - 1980 ) << 9 ) | ( ( d.getMonth() + 1 ) << 5 ) | d.getDate(),
+		time: ( d.getUTCHours() << 11 ) | ( d.getUTCMinutes() << 5 ) | ( d.getUTCSeconds() >> 1 ),
+		date: ( ( d.getUTCFullYear() - 1980 ) << 9 ) | ( ( d.getUTCMonth() + 1 ) << 5 ) | d.getUTCDate(),
 	};
 
 }
@@ -27,14 +31,14 @@ export class ZipWriter {
 	names: Set<string>;
 	stamp: { time: number; date: number };
 
-	constructor( file: string ) {
+	constructor( file: string, date?: Date ) {
 
 		this.file = file;
 		this.fd = fs.openSync( file, 'w' );
 		this.offset = 0;
 		this.central = [];
 		this.names = new Set();
-		this.stamp = dosTime( new Date() );
+		this.stamp = date ? dosTime( date ) : FIXED_STAMP;
 
 	}
 

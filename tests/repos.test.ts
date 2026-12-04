@@ -26,8 +26,9 @@ import {
 	removeRepo,
 	sha256Hex,
 } from '../src/repos/store.ts';
-import { packMapDir, readPackage } from '../scripts/lib/flymap.ts';
+import { packMapDir, readPackage, writePackage } from '../scripts/lib/flymap.ts';
 import { packModDir } from '../scripts/lib/flymod.ts';
+import { ZipWriter } from '../scripts/lib/zip.ts';
 import { buildRepo, checkRepo } from '../scripts/lib/repo.ts';
 import { installMap } from '../src/world/flymap/store.ts';
 import { installMod } from '../src/mods/store.ts';
@@ -593,5 +594,64 @@ test( 'buildRepo отклоняет небезопасный outDir, а packMapD
 	packMapDir( symMapDir, symOut );
 	const pkg = await readPackage( symOut );
 	assert.equal( pkg.index.has( 'leak.txt' ), false );
+
+} );
+
+test( 'детерминированная упаковка ZIP: стабильный SHA-256 при повторных сборках и разном порядке файлов', async () => {
+
+	// 1. ZipWriter по умолчанию пишет фиксированную DOS-метку 1980-01-01 00:00:00 (0x0000 / 0x0021)
+	const z1 = path.join( tmp, 'det-1.zip' );
+	const z2 = path.join( tmp, 'det-2.zip' );
+	const w1 = new ZipWriter( z1 );
+	w1.add( 'a.txt', 'hello' );
+	w1.close();
+	const w2 = new ZipWriter( z2 );
+	w2.add( 'a.txt', 'hello' );
+	w2.close();
+	const b1 = fs.readFileSync( z1 );
+	const b2 = fs.readFileSync( z2 );
+	assert.deepEqual( b1, b2 );
+	assert.equal( b1.readUInt16LE( 10 ), 0x0000, 'DOS time фиксировано на 00:00:00' );
+	assert.equal( b1.readUInt16LE( 12 ), 0x0021, 'DOS date фиксировано на 1980-01-01' );
+
+	// 2. writePackage не зависит от порядка ключей в Map
+	const m = {
+		format: 'flymap' as const,
+		version: 1,
+		id: 'det-map',
+		title: 'Детерминированная карта',
+		origin: { lat: 55.75, lon: 37.62 },
+		bounds: { minX: - 500, minZ: - 500, size: 1000 },
+		world: { path: 'world.json', encoding: 'json' as const },
+	};
+	const p1 = path.join( tmp, 'order-1.flymap' );
+	const p2 = path.join( tmp, 'order-2.flymap' );
+	writePackage( p1, m, new Map( [ [ 'world.json', '{}' ], [ 'extra/a.txt', '1' ], [ 'extra/b.txt', '2' ] ] ) );
+	writePackage( p2, m, new Map( [ [ 'extra/b.txt', '2' ], [ 'world.json', '{}' ], [ 'extra/a.txt', '1' ] ] ) );
+	assert.deepEqual( fs.readFileSync( p1 ), fs.readFileSync( p2 ) );
+
+	// 3. Повторный buildRepo даёт идентичные архивы и одинаковые SHA-256
+	const src = path.join( tmp, 'det-repo-src' );
+	makeMapDir( path.join( src, 'maps', 'city' ), 'det-city', 'Город' );
+	makeModDir( path.join( src, 'mods', 'nuke' ), 'det-mod', 'Мод' );
+	fs.writeFileSync( path.join( src, 'mods', 'nuke', 'extra.txt' ), 'asset' );
+
+	const out1 = path.join( tmp, 'det-repo-out-1' );
+	const out2 = path.join( tmp, 'det-repo-out-2' );
+	const r1 = await buildRepo( { srcDir: src, outDir: out1 } );
+	const r2 = await buildRepo( { srcDir: src, outDir: out2 } );
+
+	assert.deepEqual(
+		r1.manifest.items.map( ( it ) => ( { id: it.id, sha256: it.sha256, size: it.size } ) ),
+		r2.manifest.items.map( ( it ) => ( { id: it.id, sha256: it.sha256, size: it.size } ) ),
+	);
+	assert.deepEqual(
+		fs.readFileSync( path.join( out1, 'mods', 'det-mod.flymod' ) ),
+		fs.readFileSync( path.join( out2, 'mods', 'det-mod.flymod' ) ),
+	);
+	assert.deepEqual(
+		fs.readFileSync( path.join( out1, 'maps', 'det-city.flymap' ) ),
+		fs.readFileSync( path.join( out2, 'maps', 'det-city.flymap' ) ),
+	);
 
 } );
