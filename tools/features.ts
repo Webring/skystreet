@@ -1,13 +1,15 @@
 // Проверка фич второй итерации через настоящий игровой цикл (ПК-ввод) + скриншоты:
 // меню в мире, транспорт (машина/вертолёт/НЛО), лазание по стенам, плащ, руки.
-import puppeteer from 'puppeteer-core';
+import fs from 'node:fs';
+import { launchBrowser } from './browser.ts';
 
 // Код в page.evaluate выполняется в браузере и работает с внутренностями игры (window.__game) — там без строгих типов
 declare const window: Window & { __game: any; __ready?: boolean };
 const base = process.argv[2] || 'https://localhost:4173';
 const world = process.argv[3] || 'test';
 const out = process.env.SHOTS || 'tools/shots';
-const browser = await puppeteer.launch({ executablePath: process.env.CHROME, headless: true, acceptInsecureCerts: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+fs.mkdirSync(out, { recursive: true });
+const browser = await launchBrowser();
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 720 });
 const errors: string[] = [];
@@ -263,17 +265,30 @@ await key('Tab');
 R.trees = await ev(() => {
 	const g = window.__game, t = g.world.trees, sim = g.sim;
 	sim.setMode('flight'); sim.respawn();
-	const i = 0, x = t.x[i], z = t.z[i], y = t.y[i];
+	let x = 0, y = 0, z = 0, found = false;
+	for (const c of t.chunks.values()) {
+		for (let i = 0; i < c.count; i++) {
+			if (c.removed[i]) continue;
+			x = c.x[i]; y = c.y[i]; z = c.z[i]; found = true; break;
+		}
+		if (found) break;
+	}
+	if (!found) throw new Error('в мире нет загруженных деревьев');
 	sim.player.pos.set(x, y + 1.5, z + 6);
 	sim.player.vel.set(0, 0, -20);
 	return { count: t.count, at: [x, y, z].map(v => +v.toFixed(1)) };
 });
+const countFallenTrees = () => ev(() => {
+	let n = 0;
+	for (const c of window.__game.world.trees.chunks.values()) n += c.falling.size + c.down.size;
+	return n;
+});
 await wait(600);
-R.trees.fallen = await ev(() => window.__game.world.trees.falling.size + window.__game.world.trees.down.size);
+R.trees.fallen = await countFallenTrees();
 await wait(1500);
 await ev(() => { const g = window.__game; g.sim.player.pos.x += 400; g.sim.player.vel.set(0, 0, 0); });
 await wait(8000);
-R.trees.afterAway = await ev(() => window.__game.world.trees.falling.size + window.__game.world.trees.down.size);
+R.trees.afterAway = await countFallenTrees();
 
 // 5д. Стенолаз лазает по стенам (как Ночной страж ниже)
 R.spiderCrawl = await ev(() => {
@@ -414,7 +429,24 @@ if (pkg) {
 
 } catch (e) {
 	R.error = ( e as Error ).message;
+	errors.push( 'exception: ' + R.error );
 }
+const checks: [boolean, string][] = [
+	[R.menuPaused === true, 'меню не поставило игру на паузу'],
+	[R.modeAfterClick === 'bat', `modeAfterClick=${R.modeAfterClick}`],
+	[R.carSeated?.seated === 'car', `carSeated=${R.carSeated?.seated}`],
+	[R.manualDrive?.kmh > 20, `manualDrive.kmh=${R.manualDrive?.kmh}`],
+	[R.heliUp?.alt > 5, `heliUp.alt=${R.heliUp?.alt}`],
+	[R.ufo?.alt > 20, `ufo.alt=${R.ufo?.alt}`],
+	[R.flycarFly?.alt > 3, `flycarFly.alt=${R.flycarFly?.alt}`],
+	[R.planeAirborne?.grounded === false, `planeAirborne.grounded=${R.planeAirborne?.grounded}`],
+	[R.trees?.fallen >= 1 && R.trees?.afterAway === 0, `trees fallen=${R.trees?.fallen}, afterAway=${R.trees?.afterAway}`],
+	[R.spiderCrawl === true, `spiderCrawl=${R.spiderCrawl}`],
+	[R.crawlStart?.crawl === true, `crawlStart=${R.crawlStart?.crawl}`],
+	[R.wristPoke?.press === 'mode:spider', `wristPoke.press=${R.wristPoke?.press}`],
+];
+if (!R.error) for (const [ok, msg] of checks) if (!ok) errors.push('проверка: ' + msg);
 console.log(JSON.stringify(R, null, 1));
 console.log(errors.length ? 'ОШИБКИ:\n' + errors.join('\n') : 'ошибок нет');
 await browser.close();
+if (errors.length) process.exit(1);

@@ -29,7 +29,7 @@ import {
 import { packMapDir, readPackage, writePackage } from '../scripts/lib/flymap.ts';
 import { packModDir } from '../scripts/lib/flymod.ts';
 import { ZipWriter } from '../scripts/lib/zip.ts';
-import { buildRepo, checkRepo } from '../scripts/lib/repo.ts';
+import { buildRepo, checkRepo, isCatalogUnchanged } from '../scripts/lib/repo.ts';
 import { installMap } from '../src/world/flymap/store.ts';
 import { installMod } from '../src/mods/store.ts';
 import { ModManager, type ModHost } from '../src/mods/manager.ts';
@@ -653,5 +653,44 @@ test( 'детерминированная упаковка ZIP: стабильн
 		fs.readFileSync( path.join( out1, 'maps', 'det-city.flymap' ) ),
 		fs.readFileSync( path.join( out2, 'maps', 'det-city.flymap' ) ),
 	);
+
+} );
+
+test( 'isCatalogUnchanged: игнорирует generated и .git, но замечает любые реальные изменения каталога', async () => {
+
+	const src = path.join( tmp, 'unchanged-src' );
+	makeMapDir( path.join( src, 'maps', 'city' ), 'u-city', 'Город' );
+	makeModDir( path.join( src, 'mods', 'mod1' ), 'u-mod', 'Мод' );
+
+	const prev = path.join( tmp, 'unchanged-prev' );
+	const next = path.join( tmp, 'unchanged-next' );
+	await buildRepo( { srcDir: src, outDir: prev, title: 'Каталог' } );
+	await buildRepo( { srcDir: src, outDir: next, title: 'Каталог' } );
+
+	// Разные generated и наличие .git в prev не считаются изменением
+	const prevManifestPath = path.join( prev, REPO_MANIFEST );
+	const prevManifest = JSON.parse( fs.readFileSync( prevManifestPath, 'utf8' ) ) as RepoManifest;
+	prevManifest.generated = '2020-01-01T00:00:00.000Z';
+	fs.writeFileSync( prevManifestPath, JSON.stringify( prevManifest, null, '\t' ) + '\n' );
+	fs.mkdirSync( path.join( prev, '.git' ), { recursive: true } );
+	fs.writeFileSync( path.join( prev, '.git', 'HEAD' ), 'ref: refs/heads/skystreet-repo\n' );
+
+	assert.equal( isCatalogUnchanged( prev, next ), true );
+	assert.equal( isCatalogUnchanged( path.join( tmp, 'does-not-exist' ), next ), false );
+
+	// Изменение заголовка каталога
+	const nextTitle = path.join( tmp, 'unchanged-title' );
+	await buildRepo( { srcDir: src, outDir: nextTitle, title: 'Другое название' } );
+	assert.equal( isCatalogUnchanged( prev, nextTitle ), false );
+
+	// Изменение содержимого мода
+	fs.writeFileSync( path.join( src, 'mods', 'mod1', 'mod.js' ), 'export function init() { return 2; }\n' );
+	const nextMod = path.join( tmp, 'unchanged-mod' );
+	await buildRepo( { srcDir: src, outDir: nextMod, title: 'Каталог' } );
+	assert.equal( isCatalogUnchanged( prev, nextMod ), false );
+
+	// Лишний файл в prev должен триггерить перепубликацию
+	fs.writeFileSync( path.join( prev, 'stale.txt' ), 'leftover' );
+	assert.equal( isCatalogUnchanged( prev, next ), false );
 
 } );
