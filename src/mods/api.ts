@@ -61,6 +61,19 @@ export interface ModRawEscapeHatch {
 	readonly banner: Banner;
 }
 
+export interface ModMapMarkerOptions {
+	id: string;
+	x: number;
+	z: number;
+	label?: string;
+	color?: string;
+	icon?: string;
+}
+
+export interface ModMapApi {
+	addMarker( opts: ModMapMarkerOptions ): () => void;
+}
+
 export interface ModApi {
 	readonly THREE: typeof THREE;
 	readonly id: string;
@@ -76,6 +89,7 @@ export interface ModApi {
 	readonly ui: {
 		showBanner( title: string, subtitle?: string, seconds?: number ): void;
 	};
+	readonly map: ModMapApi;
 	readonly audio: GameAudio;
 	readonly world: ModWorldApi | null;
 	readonly player: ModPlayerApi;

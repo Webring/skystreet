@@ -9,6 +9,9 @@ import { createCraterUniforms, createWorldEditors } from './crater.ts';
 import { GrassField, makeTintable, setTint, type GrassPoly } from './landcover.ts';
 import type { GameWorld, Runway } from './world.ts';
 
+const _rayOrigin = new THREE.Vector3();
+const _rayDown = new THREE.Vector3( 0, - 1, 0 );
+
 // Тестовый город для разбора физики: сетка кварталов, небоскрёбы в центре, ниже к окраинам.
 const PALETTE = [
 	[ 0xe8e4da, 0xdcd6c8, 0xe9e2cf, 0xd4d8dc, 0xefe9dc ],
@@ -155,6 +158,19 @@ export function createTestCity( { anisotropy = 8 } = {} ): GameWorld {
 		grass,
 		trees: treeSet,
 		runways,
+		mapData: {
+			bounds: { minX: - lim, minZ: - lim, size: lim * 2 },
+			buildings: buildings.map( ( b ) => ( { outer: b.outer, height: Math.max( 0, b.top - b.ground ), name: b.name } ) ),
+			areas: grassFields.map( ( g ) => ( { outer: g.ring.flat(), type: 'grass' } ) ),
+			grid: { period, street, half },
+		},
+		surfaceHeightAt( x, z ) {
+
+			_rayOrigin.set( x, 1200, z );
+			const hit = collision.raycast( _rayOrigin, _rayDown, 2000 );
+			return hit ? hit.point.y : 0;
+
+		},
 		dispose() {
 
 			grass.dispose();

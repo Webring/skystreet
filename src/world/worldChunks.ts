@@ -1842,6 +1842,53 @@ export class WorldChunks {
 
 	}
 
+	ensureCollisionAt( x: number, z: number ) {
+
+		const pad = 250;
+		const ci0 = Math.floor( ( x - pad ) / CHUNK_SIZE );
+		const ci1 = Math.floor( ( x + pad ) / CHUNK_SIZE );
+		const cj0 = Math.floor( ( z - pad ) / CHUNK_SIZE );
+		const cj1 = Math.floor( ( z + pad ) / CHUNK_SIZE );
+
+		for ( let ci = ci0; ci <= ci1; ci ++ ) for ( let cj = cj0; cj <= cj1; cj ++ ) {
+
+			const c = this.getChunk( ci, cj );
+			if ( ! c?.buildings?.length || c.bldCollMesh ) continue;
+			if ( this.buildChunkBuildingsCollision( c ) ) this.updateLoadedSet( c );
+
+		}
+
+	}
+
+	surfaceHeightAt( x: number, z: number ): number {
+
+		let y = this.hf.at( x, z );
+		const pad = 250;
+		const ci0 = Math.floor( ( x - pad ) / CHUNK_SIZE );
+		const ci1 = Math.floor( ( x + pad ) / CHUNK_SIZE );
+		const cj0 = Math.floor( ( z - pad ) / CHUNK_SIZE );
+		const cj1 = Math.floor( ( z + pad ) / CHUNK_SIZE );
+
+		for ( let ci = ci0; ci <= ci1; ci ++ ) for ( let cj = cj0; cj <= cj1; cj ++ ) {
+
+			const c = this.getChunk( ci, cj );
+			if ( ! c?.buildings?.length ) continue;
+			for ( const b of c.buildings ) {
+
+				if ( x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 ) continue;
+				if ( b.spec.top <= y ) continue;
+				if ( ! pointInRing( x, z, b.spec.outer ) ) continue;
+				if ( b.spec.holes?.some( ( h ) => pointInRing( x, z, h ) ) ) continue;
+				y = b.spec.top;
+
+			}
+
+		}
+
+		return y;
+
+	}
+
 	removeBuildingsInRadius( x: number, z: number, radius: number ): RemovedBuildings {
 
 		const pad = 250;

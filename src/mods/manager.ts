@@ -10,7 +10,8 @@ import type { GameWorld } from '../world/world.ts';
 import { VERSION, type ModManifest } from './format.ts';
 import { openFlymod, type Flymod } from './package.ts';
 import { listMods, getMod, installMod, setModEnabled, deleteMod, downloadMod, type ModSummary } from './store.ts';
-import type { BuiltinMod, ModActionOptions, ModApi, ModWorldApi, RegisteredModAction } from './api.ts';
+import type { BuiltinMod, ModActionOptions, ModApi, ModMapMarkerOptions, ModWorldApi, RegisteredModAction } from './api.ts';
+import type { MapMarker } from '../render/worldMap.ts';
 import { MOD_LIB } from './lib.ts';
 import { Registry } from '../content/registry.ts';
 import { spawnsOf, type HeroDef, type VehicleDef } from '../content/types.ts';
@@ -53,6 +54,9 @@ export interface ModHost {
 	getGame(): unknown;
 	prefs?: ModPrefs;
 	onModsChange?: () => void;
+	map?: {
+		addMarker( marker: MapMarker ): () => void;
+	};
 }
 
 interface ActionEntry extends RegisteredModAction {
@@ -71,6 +75,7 @@ interface ModRuntime {
 	worldUnloads: ( () => void )[];
 	disposes: ( () => void )[];
 	actions: ActionEntry[];
+	markers: Map<string, { marker: MapMarker; disposeHost?: () => void }>;
 	assetUrls: string[];
 	error: string | null;
 }
@@ -380,6 +385,43 @@ export class ModManager {
 
 				},
 			},
+			map: {
+				addMarker( opts: ModMapMarkerOptions ) {
+
+					const fullId = `${modId}:${opts.id}`;
+					const prev = rt.markers.get( fullId );
+					if ( prev ) {
+
+						prev.disposeHost?.();
+						rt.markers.delete( fullId );
+
+					}
+
+					const marker: MapMarker = {
+						id: fullId,
+						x: opts.x,
+						z: opts.z,
+						label: opts.label,
+						color: opts.color,
+						icon: opts.icon,
+					};
+					const disposeHost = host.map?.addMarker( marker );
+					rt.markers.set( fullId, { marker, disposeHost } );
+					let disposed = false;
+					const dispose = () => {
+
+						if ( disposed ) return;
+						disposed = true;
+						const cur = rt.markers.get( fullId );
+						if ( cur?.marker !== marker ) return;
+						cur.disposeHost?.();
+						rt.markers.delete( fullId );
+
+					};
+					return dispose;
+
+				},
+			},
 			get audio() {
 
 				return host.audio;
@@ -553,6 +595,7 @@ export class ModManager {
 			worldUnloads: [],
 			disposes: [],
 			actions: [],
+			markers: new Map(),
 			assetUrls: [],
 			error: null,
 		};
@@ -604,6 +647,20 @@ export class ModManager {
 
 		}
 
+		for ( const entry of rt.markers.values() ) {
+
+			try {
+
+				entry.disposeHost?.();
+
+			} catch ( e ) {
+
+				this.reportError( id, rt.title, e );
+
+			}
+
+		}
+
 		for ( const u of rt.assetUrls ) {
 
 			try {
@@ -619,8 +676,22 @@ export class ModManager {
 		rt.worldUnloads.length = 0;
 		rt.disposes.length = 0;
 		rt.actions.length = 0;
+		rt.markers.clear();
 		rt.assetUrls.length = 0;
 		this.host.onModsChange?.();
+
+	}
+
+	mapMarkers(): MapMarker[] {
+
+		const out: MapMarker[] = [];
+		for ( const rt of this.runtimes.values() ) {
+
+			for ( const entry of rt.markers.values() ) out.push( entry.marker );
+
+		}
+
+		return out;
 
 	}
 

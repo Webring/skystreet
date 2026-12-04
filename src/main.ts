@@ -37,6 +37,11 @@ import type { Manifest } from './world/flymap/format.ts';
 import { AREA_TYPES } from './world/landcover.ts';
 import { VRMenu, AREA_LABELS } from './render/vrMenu.ts';
 import { ActionWheel } from './render/actionWheel.ts';
+import { WristRadar } from './render/wristRadar.ts';
+import { VRMapPanel } from './render/vrMapPanel.ts';
+import { PCMapUI } from './render/pcMapUi.ts';
+import { WaypointBeacon } from './render/waypointBeacon.ts';
+import { MapAtlas, RADAR_RANGES, compassHeading, type MapMarker, type MapSnapshot, type MapWaypoint } from './render/worldMap.ts';
 import { parseHints, onFonts } from './ui/m3.ts';
 
 // Ручки для автотестов и скриншотов (tools/*.ts): объект собирает loadWorld(), внутри — всё подряд.
@@ -58,6 +63,10 @@ interface GameDebug {
 	menu: VRMenu;
 	wheel: ActionWheel;
 	wrist: WristPanel;
+	wristRadar: WristRadar;
+	vrMap: VRMapPanel;
+	pcMap: PCMapUI;
+	readonly mapAtlas: MapAtlas | null;
 	belt: Belt;
 	banner: Banner;
 	advance: typeof advance;
@@ -66,6 +75,11 @@ interface GameDebug {
 	exitVehicle: typeof exitVehicle;
 	openMenu: typeof openMenu;
 	closeMenu: typeof closeMenu;
+	openMap: typeof openMap;
+	closeMap: typeof closeMap;
+	setWaypoint: typeof setWaypoint;
+	clearWaypoint: typeof clearWaypoint;
+	teleportTo: typeof teleportTo;
 	switchWorld: typeof switchWorld;
 	installMapFromUrl( url: string ): Promise<Manifest | null>;
 	mods: {
@@ -147,7 +161,7 @@ const settings: {
 	seat: Record<string, number> & { fwd: number; up: number };
 	web: Record<string, number> & { range: number; len: number };
 } = {
-	layers: { roads: true, lawns: true, grass: true, fences: true, trees: true, imagery: true, nearDetail: true },
+	layers: { roads: true, lawns: true, grass: true, fences: true, trees: true, imagery: true, nearDetail: true, radar: true },
 	vol: { master: 0.8, sfx: 1, wind: 1, engine: 1 },
 	areas: JSON.parse( JSON.stringify( AREA_DEFAULTS ) ),
 	seat: { fwd: 0, up: 0 }, // м: сдвиг глаз в кресле (вперёд — ближе к ручкам)
@@ -171,7 +185,7 @@ try {
 const $ = <T extends HTMLElement = HTMLElement>( id: string ) => document.getElementById( id ) as T;
 const ui = {
 	menu: $( 'menu' ), status: $( 'status' ), enterVR: $<HTMLButtonElement>( 'enter-vr' ), playPC: $<HTMLButtonElement>( 'play-pc' ),
-	hud: $( 'hud' ), cross: $( 'cross' ), attribution: $( 'attribution' ), comfort: $<HTMLInputElement>( 'comfort' ),
+	hud: $( 'hud' ), cross: $( 'cross' ), radar: $( 'radar' ), mapOverlay: $( 'map-overlay' ), attribution: $( 'attribution' ), comfort: $<HTMLInputElement>( 'comfort' ),
 	modAdd: $<HTMLDetailsElement>( 'mod-add' ), modUrl: $<HTMLInputElement>( 'mod-url' ),
 	repoSection: $( 'repos-section' ), repoSlug: $<HTMLInputElement>( 'repo-slug' ),
 	repoAddGo: $<HTMLButtonElement>( 'repo-add-go' ), repos: $( 'repos' ),
@@ -226,8 +240,14 @@ for ( const h of hands ) scene.add( h.root );
 const wrist = new WristPanel();
 wrist.mesh.position.set( 0, 0, 0.002 );
 hands[ 0 ].screenMount.add( wrist.mesh );
+const wristRadar = new WristRadar();
+wristRadar.mesh.position.set( 0, 0, 0.002 );
+wristRadar.mesh.visible = false;
+hands[ 1 ].screenMount.add( wristRadar.mesh );
 const belt = new Belt();
 scene.add( belt.group );
+const beacon = new WaypointBeacon();
+scene.add( beacon.group );
 const banner = new Banner();
 const journal = new Journal();
 const vignette = new Vignette();
@@ -236,6 +256,8 @@ const cape = new Cape();
 scene.add( cape.mesh );
 const menu = new VRMenu();
 scene.add( ...menu.objects );
+const vrMap = new VRMapPanel();
+scene.add( ...vrMap.objects );
 const actionWheel = new ActionWheel();
 rig.add( actionWheel.mesh );
 
@@ -262,6 +284,41 @@ let nearVehicle: Vehicle | null = null;
 let loading = false;
 let seatDrift = 0; // сколько секунд голова не на высоте сиденья (сел/встал в комнате)
 let pendingTurn = 0; // поворот вида на углу стены, который ещё не применили
+let mapAtlas: MapAtlas | null = null;
+let waypoint: MapWaypoint | null = null;
+let waypointSurfaceY = 0;
+let pcMapOpen = false;
+let relockTimer: ReturnType<typeof setTimeout> | null = null;
+let radarRangeIdx = 0;
+const modMarkers = new Map<string, MapMarker>();
+
+const pcMap = new PCMapUI( {
+	onSetWaypoint( x, z ) {
+
+		setWaypoint( x, z );
+		audio.click( 680, 0.04, 0.2 );
+		if ( mapAtlas && sim ) pcMap.drawFull( mapAtlas, buildMapSnapshot() );
+
+	},
+	onClearWaypoint() {
+
+		clearWaypoint();
+		audio.click( 520, 0.04, 0.15 );
+		if ( mapAtlas && sim ) pcMap.drawFull( mapAtlas, buildMapSnapshot() );
+
+	},
+	onTeleport( x, z ) {
+
+		closePcMap( true );
+		teleportTo( x, z );
+
+	},
+	onClose() {
+
+		closePcMap( true );
+
+	},
+} );
 
 const modManager = new ModManager( {
 	scene,
@@ -283,6 +340,18 @@ const modManager = new ModManager( {
 	},
 	getGame: () => window.__game,
 	prefs: { get: ( k ) => store.get( k ), set: ( k, v ) => store.set( k, v ) },
+	map: {
+		addMarker( marker ) {
+
+			modMarkers.set( marker.id, marker );
+			return () => {
+
+				if ( modMarkers.get( marker.id ) === marker ) modMarkers.delete( marker.id );
+
+			};
+
+		},
+	},
 	onModsChange: () => {
 
 		refreshMods();
@@ -394,6 +463,13 @@ function setStatus( text: string ) {
 function disposeWorld() {
 
 	if ( actionWheel.open ) actionWheel.cancel();
+	if ( vrMap.open ) vrMap.hide();
+	if ( pcMapOpen ) closePcMap( false );
+	clearWaypoint();
+	mapAtlas = null;
+	pcMap.clearCache();
+	vrMap.clearCache();
+	wristRadar.clearCache();
 	maskSticks = false;
 	if ( ! world ) return;
 	modManager.notifyWorldUnload();
@@ -508,20 +584,41 @@ async function loadWorld() {
 
 	}
 	applySettings( false );
+	mapAtlas = world.mapData ? new MapAtlas( world.mapData ) : null;
+	const atlas = mapAtlas;
+	world.mapData?.onSatelliteReady?.( () => {
+
+		if ( mapAtlas !== atlas ) return;
+		pcMap.redrawAll();
+		vrMap.redrawIfCached();
+		wristRadar.redrawIfCached();
+
+	} );
 	hadHead = false;
 	loading = false;
 	applyModeVisuals( sim.modeName );
 	highlightMode( sim.modeName );
 
+	const loadedWorld = world;
 	const extra = world.buildingCount ? `, ${world.buildingCount} зданий` : '';
 	setStatus( `${world.name}${extra}${world.spawnName ? `, старт: ${world.spawnName}` : ''}` );
-	world.imageryPromise?.then( () => setStatus( `${world!.name}${extra}, спутник загружен` ) );
+	world.imageryPromise?.then( ( tex ) => {
+
+		if ( tex && world === loadedWorld ) setStatus( `${loadedWorld.name}${extra}, спутник загружен` );
+
+	} );
 	ui.playPC.disabled = false;
 	updateVRButton();
 	// ручки для автотестов (tools/smoke.ts, tools/scenario.ts)
 	window.__game = {
 		sim, world, input, renderer, camera, scene, rig, desktop, cables, advance, vehicles, menu, wheel: actionWheel, hands, cape,
-		menuAction, enterVehicle, exitVehicle, openMenu, closeMenu, switchWorld, wrist, belt, banner,
+		menuAction, enterVehicle, exitVehicle, openMenu, closeMenu, openMap, closeMap, setWaypoint, clearWaypoint, teleportTo, switchWorld,
+		wrist, wristRadar, vrMap, pcMap, belt, banner,
+		get mapAtlas() {
+
+			return mapAtlas;
+
+		},
 		installMapFromUrl: ( url: string ) => addMap( () => downloadMap( url ), 'Скачиваю карту' ),
 		mods: {
 			list: () => modManager.list(),
@@ -567,9 +664,16 @@ async function loadWorld() {
 		setPlaying( v: boolean ) {
 
 			playing = v;
+			if ( v && pcMapOpen ) closePcMap( false );
 			ui.menu.hidden = v;
 			ui.hud.hidden = ! v;
 			ui.cross.hidden = ! v;
+			syncRadarVisibility();
+			if ( v && mapAtlas && settings.layers.radar !== false ) {
+
+				pcMap.updateRadar( 0, mapAtlas, buildMapSnapshot(), RADAR_RANGES[ radarRangeIdx ], settings.layers.imagery !== false ? 'satellite' : 'scheme', true );
+
+			}
 
 		},
 	};
@@ -640,6 +744,7 @@ function applySettings( save = true ) {
 	} );
 	document.querySelectorAll<HTMLInputElement>( 'input[type=range]' ).forEach( paintRange );
 	if ( save ) store.set( 'settings', JSON.stringify( settings ) );
+	syncRadarVisibility();
 	if ( menu.open ) menu.setState( menuState() );
 
 }
@@ -763,12 +868,244 @@ function menuState(): MenuState {
 
 }
 
+const _snapFwd = new THREE.Vector3();
+
+function syncRadarVisibility() {
+
+	const show = playing && ! pcMapOpen && ! menu.open && ! renderer.xr.isPresenting && !! mapAtlas && settings.layers.radar !== false;
+	ui.radar.hidden = ! show;
+
+}
+
+function setWaypoint( x: number, z: number, label?: string ) {
+
+	if ( world?.bounds ) {
+
+		x = THREE.MathUtils.clamp( x, world.bounds.minX, world.bounds.maxX );
+		z = THREE.MathUtils.clamp( z, world.bounds.minZ, world.bounds.maxZ );
+
+	}
+
+	waypoint = { x, z, label };
+	waypointSurfaceY = world?.surfaceHeightAt ? world.surfaceHeightAt( x, z ) : ( world?.collision.ground?.at( x, z ) ?? 0 );
+
+}
+
+function clearWaypoint() {
+
+	waypoint = null;
+	waypointSurfaceY = 0;
+	beacon.update( 0, null, input.head.pos, 0 );
+
+}
+
+function cycleRadarRange() {
+
+	radarRangeIdx = ( radarRangeIdx + 1 ) % RADAR_RANGES.length;
+	const r = RADAR_RANGES[ radarRangeIdx ];
+	wristRadar.manualRange = r;
+	if ( playing && ! pcMapOpen && ! menu.open && mapAtlas && sim && settings.layers.radar !== false ) {
+
+		pcMap.updateRadar( 0, mapAtlas, buildMapSnapshot(), r, settings.layers.imagery !== false ? 'satellite' : 'scheme', true );
+
+	}
+
+}
+
+function buildMapSnapshot(): MapSnapshot {
+
+	const p = seated ? seated.phys.pos : sim!.player.pos;
+	const speed = seated ? seated.phys.speed : sim!.player.vel.length();
+	const ground = world?.collision.ground ? world.collision.ground.at( p.x, p.z ) : 0;
+	const alt = seated ? Math.max( 0, Math.round( seated.altM ?? 0 ) ) : Math.max( 0, Math.round( p.y - CFG.feetBelowCenter - ground ) );
+	const vs = vehicles ? vehicles.list.map( ( v ) => {
+
+		_snapFwd.set( 0, 0, - 1 ).applyQuaternion( v.phys.quat );
+		return {
+			x: v.phys.pos.x,
+			z: v.phys.pos.z,
+			yaw: Math.atan2( - _snapFwd.x, - _snapFwd.z ),
+			kind: v.kind,
+			label: v.label,
+			seated: v === seated,
+		};
+
+	} ) : [];
+
+	return {
+		x: p.x,
+		z: p.z,
+		alt,
+		speed,
+		heading: compassHeading( input.head.fwd.x, input.head.fwd.z ),
+		spawn: world ? { x: world.spawn.x, z: world.spawn.z } : { x: 0, z: 0 },
+		vehicles: vs,
+		waypoint: waypoint ? { ...waypoint } : null,
+		markers: [ ...modMarkers.values() ],
+	};
+
+}
+
+function teleportTo( x: number, z: number ) {
+
+	if ( ! sim || ! world ) return;
+	if ( world.bounds ) {
+
+		const pad = Math.min( 2, ( world.bounds.maxX - world.bounds.minX ) * 0.1 );
+		x = THREE.MathUtils.clamp( x, world.bounds.minX + pad, world.bounds.maxX - pad );
+		z = THREE.MathUtils.clamp( z, world.bounds.minZ + pad, world.bounds.maxZ - pad );
+
+	}
+
+	if ( seated ) exitVehicle();
+	let y = world.surfaceHeightAt ? world.surfaceHeightAt( x, z ) : ( world.collision.ground?.at( x, z ) ?? 0 );
+	sim.player.pos.set( x, y + CFG.feetBelowCenter + 0.15, z );
+	sim.player.vel.set( 0, 0, 0 );
+	sim.player.viewDrop = 0;
+	sim.crawl.stop( sim, 'teleport' );
+	sim.mode.exit( sim );
+	sim.mode.enter( sim );
+	hadHead = false;
+	xrInput.resetMotion();
+	world.update( sim.player.pos, 0 );
+	world.ensureCollisionAt?.( x, z );
+	const y2 = world.surfaceHeightAt ? world.surfaceHeightAt( x, z ) : y;
+	if ( y2 > y ) {
+
+		y = y2;
+		sim.player.pos.y = y + CFG.feetBelowCenter + 0.15;
+
+	}
+
+	sim.collide();
+	if ( waypoint && Math.hypot( waypoint.x - x, waypoint.z - z ) <= 10 ) clearWaypoint();
+	else if ( waypoint && world.surfaceHeightAt ) waypointSurfaceY = world.surfaceHeightAt( waypoint.x, waypoint.z );
+
+	audio.click( 880, 0.06, 0.3 );
+	banner.show( 'Телепорт', `${Math.round( x )}, ${Math.round( z )} · ${Math.round( y )} м`, 2 );
+
+}
+
+function openVrMap() {
+
+	if ( ! sim || ! mapAtlas ) return;
+	if ( menu.open ) menu.hide();
+	rig.updateMatrixWorld( true );
+	_v.set( 0, 0, - 1 ).applyQuaternion( camera.quaternion );
+	vrMap.show( camera.position, Math.atan2( - _v.x, - _v.z ), rig.matrixWorld, mapAtlas, buildMapSnapshot(), world?.name || 'Карта' );
+	audio.click( 900, 0.04, 0.2 );
+
+}
+
+function closeVrMap() {
+
+	if ( ! vrMap.open ) return;
+	vrMap.hide();
+	maskTriggers = true;
+	audio.click( 700, 0.04, 0.15 );
+
+}
+
+function openPcMap() {
+
+	if ( ! sim || ! mapAtlas || renderer.xr.isPresenting || pcMapOpen ) return;
+	if ( relockTimer !== null ) {
+
+		clearTimeout( relockTimer );
+		relockTimer = null;
+
+	}
+
+	if ( menu.open ) menu.hide();
+	pcMapOpen = true;
+	playing = false;
+	ui.menu.hidden = true;
+	ui.hud.hidden = true;
+	ui.cross.hidden = true;
+	ui.radar.hidden = true;
+	ui.mapOverlay.hidden = false;
+	pcMap.open( mapAtlas, buildMapSnapshot(), world?.name || 'Карта' );
+	document.exitPointerLock?.();
+	audio.click( 900, 0.04, 0.2 );
+
+}
+
+function closePcMap( relock = true, showStartMenu = false ) {
+
+	if ( relockTimer !== null ) {
+
+		clearTimeout( relockTimer );
+		relockTimer = null;
+
+	}
+
+	if ( ! pcMapOpen ) return;
+	pcMapOpen = false;
+	pcMap.close();
+	ui.mapOverlay.hidden = true;
+	audio.click( 700, 0.04, 0.15 );
+	if ( ! relock ) {
+
+		playing = false;
+		if ( showStartMenu ) ui.menu.hidden = false;
+		ui.hud.hidden = true;
+		ui.cross.hidden = true;
+		syncRadarVisibility();
+		return;
+
+	}
+
+	try {
+
+		const res = renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+		if ( res && typeof res.catch === 'function' ) {
+
+			res.catch( () => {
+
+				if ( ! pcMapOpen && ! desktop.locked && ! renderer.xr.isPresenting && ! menu.open ) ui.menu.hidden = false;
+
+			} );
+
+		}
+
+	} catch {
+
+		ui.menu.hidden = false;
+
+	}
+
+	relockTimer = setTimeout( () => {
+
+		relockTimer = null;
+		if ( ! pcMapOpen && ! desktop.locked && ! renderer.xr.isPresenting && ! menu.open ) ui.menu.hidden = false;
+
+	}, 150 );
+
+}
+
+function openMap() {
+
+	if ( renderer.xr.isPresenting ) openVrMap();
+	else openPcMap();
+
+}
+
+function closeMap( relock = true ) {
+
+	if ( renderer.xr.isPresenting ) closeVrMap();
+	else closePcMap( relock );
+
+}
+
 function openMenu( page = 'main' ) {
 
+	if ( vrMap.open ) vrMap.hide();
+	if ( pcMapOpen ) closePcMap( false, false );
 	// в осях rig (кресло транспорта или комната): голова и взгляд локально, «верх» — верх кабины
 	rig.updateMatrixWorld( true );
 	_v.set( 0, 0, - 1 ).applyQuaternion( camera.quaternion );
 	menu.show( camera.position, Math.atan2( - _v.x, - _v.z ), menuState(), rig.matrixWorld, page );
+	syncRadarVisibility();
 	audio.click( 900, 0.04, 0.2 );
 
 }
@@ -777,6 +1114,7 @@ function closeMenu() {
 
 	menu.hide();
 	maskTriggers = true; // курок, которым нажали «Продолжить», не должен выстрелить
+	syncRadarVisibility();
 	audio.click( 700, 0.04, 0.15 );
 
 }
@@ -879,6 +1217,10 @@ function menuAction( id: string ) {
 			break;
 		case 'map':
 			switchWorld( arg );
+			return;
+		case 'open-map':
+			closeMenu();
+			openMap();
 			return;
 		case 'modact':
 			modManager.runAction( id.slice( 7 ) );
@@ -1711,8 +2053,10 @@ ui.enterVR.addEventListener( 'click', async () => {
 			ui.menu.hidden = false;
 			hadHead = false;
 			if ( menu.open ) menu.hide();
+			if ( vrMap.open ) vrMap.hide();
 			if ( actionWheel.open ) actionWheel.cancel();
 			maskSticks = false;
+			syncRadarVisibility();
 
 		} );
 
@@ -1734,25 +2078,72 @@ ui.playPC.addEventListener( 'click', () => {
 
 desktop.onLockChange = ( locked ) => {
 
+	if ( relockTimer !== null ) {
+
+		clearTimeout( relockTimer );
+		relockTimer = null;
+
+	}
+
 	playing = locked;
+	if ( pcMapOpen ) {
+
+		ui.menu.hidden = true;
+		ui.hud.hidden = true;
+		ui.cross.hidden = true;
+		ui.radar.hidden = true;
+		return;
+
+	}
+
 	ui.menu.hidden = locked;
 	ui.hud.hidden = ! locked;
 	ui.cross.hidden = ! locked;
 	if ( ! locked && menu.open ) menu.hide();
 	if ( ! locked && actionWheel.open ) actionWheel.cancel();
 	if ( ! locked ) maskSticks = false;
-	if ( locked && sim ) banner.show( sim.mode.label, heroHint( true ) + ' · Tab — меню', 3 );
+	syncRadarVisibility();
+	if ( locked && sim ) banner.show( sim.mode.label, heroHint( true ) + ' · Tab — меню · M — карта', 3 );
 
 };
 desktop.onKey = ( code ) => {
+
+	if ( ! menu.open && ! pcMapOpen ) {
+
+		if ( code === 'KeyM' ) {
+
+			openPcMap();
+			return true;
+
+		}
+
+		if ( code === 'KeyZ' ) {
+
+			cycleRadarRange();
+			return true;
+
+		}
+
+	}
 
 	const n = /^Digit[1-9]$/.test( code ) ? + code.slice( 5 ) - 1 : - 1;
 	const h = modManager.heroes.list()[ n ];
 	if ( h ) sim?.setMode( h.id );
 	if ( code === 'KeyH' && seated?.horn ) audio.horn();
-	if ( ! menu.open ) modManager.runKey( code );
+	if ( ! menu.open && ! pcMapOpen ) modManager.runKey( code );
 
 };
+window.addEventListener( 'keydown', ( e ) => {
+
+	if ( ! pcMapOpen || e.repeat ) return;
+	if ( e.code === 'KeyM' || e.code === 'Escape' ) {
+
+		e.preventDefault();
+		closePcMap( true );
+
+	}
+
+} );
 
 // ---------- Кадр ----------
 const timer = new THREE.Timer();
@@ -1933,6 +2324,31 @@ function updateHands( dt: number ) {
 
 	}
 
+	// Радар на правом запястье в VR (жмём указательным пальцем левой руки)
+	const showWristRadar = vr && !! mapAtlas && settings.layers.radar !== false && hands[ 1 ].root.visible;
+	wristRadar.mesh.visible = showWristRadar;
+	if ( showWristRadar ) {
+
+		wristRadar.style = settings.layers.imagery !== false && mapAtlas!.hasSatellite() ? 'satellite' : 'scheme';
+		const leftTip = hands[ 0 ].root.visible ? hands[ 0 ].tip.getWorldPosition( _tip ) : null;
+		const act = wristRadar.update( dt, leftTip, input.head.pos, mapAtlas!, buildMapSnapshot );
+		if ( act === 'zoom' ) {
+
+			xrInput.haptic( 0, 0.4, 25 );
+			audio.click( 780, 0.03, 0.2 );
+			cycleRadarRange();
+
+		} else if ( act === 'map' ) {
+
+			xrInput.haptic( 0, 0.5, 30 );
+			audio.click( 900, 0.04, 0.25 );
+			if ( vrMap.open ) closeVrMap();
+			else openVrMap();
+
+		}
+
+	}
+
 	// Индикатор на правой манжете: зелёный — гарпун/паутина/крюк достанет до цели
 	ledTimer -= dt;
 	if ( ledTimer <= 0 ) {
@@ -2058,7 +2474,7 @@ function updateHud( dt: number ) {
 		const modHints = modManager.actions()
 			.filter( ( a ) => !! a.key )
 			.map( ( a ) => ( { key: formatKeyLabel( a.key! ), text: a.label } ) );
-		const keys = [ ...parseHints( hint ), { key: 'Tab', text: 'меню' }, ...modHints ]
+		const keys = [ ...parseHints( hint ), { key: 'Tab', text: 'меню' }, { key: 'M', text: 'карта' }, { key: 'Z', text: 'масштаб радара' }, ...modHints ]
 			.map( ( h ) => `<div>${h.key ? `<kbd>${esc( h.key )}</kbd>` : ''}${esc( h.text )}</div>` ).join( '' );
 		ui.hud.innerHTML = `<div class="top"><span class="mode">${esc( info.mode )}</span><span class="alt"><span class="icon">height</span>${info.alt} м</span></div>` +
 			`<div class="speed"><b>${info.speed}</b><span>км/ч</span></div>` +
@@ -2131,7 +2547,8 @@ function update( dt: number ) {
 
 	if ( active && input.menuDown ) {
 
-		if ( menu.open ) closeMenu();
+		if ( vrMap.open ) closeVrMap();
+		else if ( menu.open ) closeMenu();
 		else openMenu();
 
 	}
@@ -2143,6 +2560,62 @@ function update( dt: number ) {
 		if ( id ) menuAction( id );
 		if ( ! sim ) return;
 		// игра на паузе: мир стоит, руки и меню живут
+		if ( vr ) hadHead = false;
+		placeRig( vr );
+		updateHands( dt );
+		updateCables();
+		audio.update( 0, false );
+		audio.engine( null );
+		audio.cape( false );
+		return;
+
+	}
+
+	if ( vrMap.open ) {
+
+		if ( actionWheel.open ) actionWheel.cancel();
+		const act = mapAtlas ? vrMap.update( dt, input, mapAtlas, buildMapSnapshot ) : null;
+		if ( act ) {
+
+			if ( act.action === 'teleport' ) {
+
+				closeVrMap();
+				teleportTo( act.x, act.z );
+
+			} else if ( act.action === 'set-waypoint' ) {
+
+				setWaypoint( act.x, act.z );
+				audio.click( 680, 0.04, 0.2 );
+
+			} else if ( act.action === 'clear-waypoint' ) {
+
+				clearWaypoint();
+				audio.click( 520, 0.04, 0.15 );
+
+			} else if ( act.action === 'close' ) {
+
+				closeVrMap();
+
+			}
+
+		}
+
+		if ( ! sim ) return;
+		if ( vr ) hadHead = false;
+		placeRig( vr );
+		updateHands( dt );
+		updateCables();
+		audio.update( 0, false );
+		audio.engine( null );
+		audio.cape( false );
+		return;
+
+	}
+
+	if ( pcMapOpen ) {
+
+		if ( actionWheel.open ) actionWheel.cancel();
+		if ( mapAtlas ) pcMap.updateFullTick( dt, mapAtlas, buildMapSnapshot );
 		if ( vr ) hadHead = false;
 		placeRig( vr );
 		updateHands( dt );
@@ -2335,6 +2808,22 @@ function update( dt: number ) {
 	updateCape( dt );
 	updateCables();
 	updateHud( dt );
+	const pPos = seated ? seated.phys.pos : sim.player.pos;
+	if ( waypoint && active && Math.hypot( pPos.x - waypoint.x, pPos.z - waypoint.z ) <= 25 ) {
+
+		clearWaypoint();
+		audio.click( 880, 0.06, 0.3 );
+		banner.show( 'Цель достигнута', '', 1.8 );
+
+	}
+
+	beacon.update( dt, waypoint, pPos, waypointSurfaceY );
+	if ( mapAtlas && ! vr && playing && ! pcMapOpen && ! menu.open && settings.layers.radar !== false ) {
+
+		pcMap.updateRadar( dt, mapAtlas, buildMapSnapshot, RADAR_RANGES[ radarRangeIdx ], settings.layers.imagery !== false ? 'satellite' : 'scheme' );
+
+	}
+
 	// мир вокруг камеры: трава подгружается, поваленные деревья падают и встают
 	camera.getWorldPosition( _v );
 	world?.update?.( _v, dt );
@@ -2416,6 +2905,9 @@ onFonts( () => {
 	menu.draw( true );
 	wrist.lastKey = '';
 	wrist.draw();
+	wristRadar.redrawIfCached();
+	vrMap.redrawIfCached();
+	pcMap.redrawAll();
 	if ( actionWheel.open ) actionWheel.draw( true );
 
 } );

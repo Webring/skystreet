@@ -109,6 +109,7 @@
 					<label class="chip"><input type="checkbox" data-layer="trees" checked /><span class="icon">forest</span>Деревья</label>
 					<label class="chip"><input type="checkbox" data-layer="imagery" checked /><span class="icon">public</span>Спутник</label>
 					<label class="chip"><input type="checkbox" data-layer="nearDetail" checked /><span class="icon">domain</span>Детализация вблизи</label>
+					<label class="chip"><input type="checkbox" data-layer="radar" checked /><span class="icon">my_location</span>Радар</label>
 				</div>
 				<p class="group-label">Звук</p>
 				<div class="sliders" id="volumes">
@@ -156,7 +157,9 @@
 								<li><kbd>B</kbd>сесть в транспорт или выйти</li>
 							</ul>
 							<ul data-pf="pc">
-								<li><kbd>Tab</kbd><kbd>M</kbd>меню</li>
+								<li><kbd>Tab</kbd>меню</li>
+								<li><kbd>M</kbd>карта и телепорт</li>
+								<li><kbd>Z</kbd>масштаб радара</li>
 								<li><kbd>WASD</kbd>движение, мышью смотреть</li>
 								<li><kbd>1–4</kbd>герой</li>
 								<li><kbd>R</kbd>сесть в транспорт или выйти</li>
@@ -243,6 +246,60 @@
 
 	<div id="hud" hidden></div>
 	<div id="cross" hidden></div>
+
+	<div id="radar" hidden>
+		<canvas id="radar-canvas" width="256" height="256"></canvas>
+		<div class="radar-info">
+			<span id="radar-heading" class="heading">С 0°</span>
+			<span id="radar-wp" class="wp" hidden></span>
+			<span id="radar-range" class="range">Авто</span>
+		</div>
+	</div>
+
+	<div id="map-overlay" hidden>
+		<div class="map-modal">
+			<header class="map-head">
+				<div class="map-title-wrap">
+					<span class="icon">map</span>
+					<div>
+						<h2 id="map-title">Карта</h2>
+						<div class="map-meta">
+							<span id="map-coords">0, 0 · 0 м</span>
+							<span id="map-wp-chip" class="wp-chip" hidden></span>
+						</div>
+					</div>
+				</div>
+				<div class="map-head-actions">
+					<div class="segmented" id="map-style-seg">
+						<label><input type="radio" name="map-style" id="map-style-scheme" value="scheme" checked /><span class="icon">map</span>Схема</label>
+						<label><input type="radio" name="map-style" id="map-style-sat" value="satellite" /><span class="icon">public</span>Спутник</label>
+					</div>
+					<button id="map-close-x" class="icon-btn" title="Закрыть (M / Esc)"><span class="icon">close</span></button>
+				</div>
+			</header>
+			<div class="map-viewport" id="map-viewport">
+				<canvas id="map-canvas"></canvas>
+				<div class="map-zoom-fab">
+					<button id="map-zoom-in" class="icon-btn fab-btn" title="Приблизить">+</button>
+					<button id="map-zoom-out" class="icon-btn fab-btn" title="Отдалить">−</button>
+					<button id="map-center" class="icon-btn fab-btn" title="На мне"><span class="icon">my_location</span></button>
+				</div>
+			</div>
+			<footer class="map-foot">
+				<div class="map-hints">
+					<span><kbd>ЛКМ</kbd>метка</span>
+					<span><kbd>Перетащить</kbd>сдвиг</span>
+					<span><kbd>Колесо</kbd>масштаб</span>
+					<span><kbd>2×ЛКМ</kbd>телепорт</span>
+				</div>
+				<div class="map-foot-actions">
+					<button id="map-clear-wp" class="btn tonal" disabled><span class="icon">close</span>Снять метку</button>
+					<button id="map-teleport" class="btn filled" disabled><span class="icon">rocket_launch</span>Телепорт к метке</button>
+					<button id="map-continue" class="btn tonal">Продолжить</button>
+				</div>
+			</footer>
+		</div>
+	</div>
 
 	<script type="module" src="./src/main.ts"></script>
 </body>
