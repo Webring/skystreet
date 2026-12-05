@@ -1,8 +1,12 @@
 import {
+	FullMapBaseCache,
+	cloneMapSnapshot,
 	compassText,
 	drawFullMap,
 	drawRadar,
 	formatDistance,
+	hoverWorldChanged,
+	mapSnapshotChanged,
 	radarRangeFor,
 	viewToWorld,
 	type MapAtlas,
@@ -44,8 +48,13 @@ export class PCMapUI {
 	private fullTimer = 0;
 	private lastAtlas: MapAtlas | null = null;
 	private lastSnap: MapSnapshot | null = null;
+	private lastDrawnSnap: MapSnapshot | null = null;
+	private lastHoverWorld: { x: number; z: number } | null = null;
 	private lastRadarStyle: MapStyle = 'scheme';
 	private lastManualRange = 0;
+	private baseCache = new FullMapBaseCache();
+	private settleTimer: number | null = null;
+	private isSettling = false;
 
 	isOpen = false;
 	cx = 0;
@@ -96,10 +105,11 @@ export class PCMapUI {
 		$( 'map-center' ).addEventListener( 'click', () => {
 
 			if ( ! this.lastSnap || ! this.lastAtlas ) return;
+			this.cancelSettle();
 			this.cx = this.lastSnap.x;
 			this.cz = this.lastSnap.z;
 			this.clampView( this.lastAtlas );
-			this.drawFull( this.lastAtlas, this.lastSnap );
+			this.drawFull( this.lastAtlas, this.lastSnap, false );
 
 		} );
 
@@ -107,6 +117,7 @@ export class PCMapUI {
 
 			if ( this.styleScheme.checked ) {
 
+				this.cancelSettle();
 				this.style = 'scheme';
 				this.redrawFull();
 
@@ -117,6 +128,7 @@ export class PCMapUI {
 
 			if ( this.styleSat.checked && this.lastAtlas?.hasSatellite() ) {
 
+				this.cancelSettle();
 				this.style = 'satellite';
 				this.redrawFull();
 
@@ -146,7 +158,8 @@ export class PCMapUI {
 			this.cx += wx0 - wx1;
 			this.cz += wz0 - wz1;
 			this.clampView( this.lastAtlas );
-			this.drawFull( this.lastAtlas, this.lastSnap );
+			this.scheduleSettle();
+			this.drawFull( this.lastAtlas, this.lastSnap, true );
 
 		}, { passive: false } );
 
@@ -163,6 +176,7 @@ export class PCMapUI {
 
 			if ( ! this.isOpen || ! this.lastAtlas || ! this.lastSnap ) return;
 			const [ mx, my, w, h ] = localPos( e );
+			let movedMap = false;
 			if ( this.drag ) {
 
 				if ( ! this.drag.moved && Math.hypot( mx - this.drag.startX, my - this.drag.startY ) > 5 ) {
@@ -176,6 +190,7 @@ export class PCMapUI {
 					this.cx -= ( mx - this.drag.lastX ) * this.metersPerPx;
 					this.cz -= ( my - this.drag.lastY ) * this.metersPerPx;
 					this.clampView( this.lastAtlas );
+					movedMap = true;
 
 				}
 
@@ -184,18 +199,27 @@ export class PCMapUI {
 
 			}
 
+			let nextHover: { x: number; z: number } | null = null;
 			if ( mx >= 0 && mx <= w && my >= 0 && my <= h ) {
 
 				const [ wx, wz ] = viewToWorld( mx, my, { cx: this.cx, cz: this.cz, metersPerPx: this.metersPerPx }, w, h );
-				this.hoverWorld = { x: wx, z: wz };
-
-			} else {
-
-				this.hoverWorld = null;
+				nextHover = { x: wx, z: wz };
 
 			}
 
-			this.drawFull( this.lastAtlas, this.lastSnap );
+			const hoverChanged = hoverWorldChanged( nextHover, this.lastHoverWorld, this.metersPerPx );
+			this.hoverWorld = nextHover;
+
+			if ( movedMap ) {
+
+				this.scheduleSettle();
+				this.drawFull( this.lastAtlas, this.lastSnap, true );
+
+			} else if ( hoverChanged ) {
+
+				this.drawFull( this.lastAtlas, this.lastSnap, this.isSettling );
+
+			}
 
 		} );
 
@@ -210,6 +234,11 @@ export class PCMapUI {
 				const [ mx, my, w, h ] = localPos( e );
 				const [ wx, wz ] = viewToWorld( mx, my, { cx: this.cx, cz: this.cz, metersPerPx: this.metersPerPx }, w, h );
 				this.handlers.onSetWaypoint( wx, wz );
+
+			} else if ( moved && this.isOpen && this.lastAtlas && this.lastSnap ) {
+
+				this.cancelSettle();
+				this.drawFull( this.lastAtlas, this.lastSnap, false );
 
 			}
 
@@ -245,7 +274,39 @@ export class PCMapUI {
 			if ( shouldClose ) this.handlers.onClose();
 
 		} );
-		window.addEventListener( 'resize', () => this.redrawFull() );
+		window.addEventListener( 'resize', () => {
+
+			this.cancelSettle();
+			this.redrawFull();
+
+		} );
+
+	}
+
+	private cancelSettle() {
+
+		if ( this.settleTimer !== null ) {
+
+			window.clearTimeout( this.settleTimer );
+			this.settleTimer = null;
+
+		}
+
+		this.isSettling = false;
+
+	}
+
+	private scheduleSettle() {
+
+		this.cancelSettle();
+		this.isSettling = true;
+		this.settleTimer = window.setTimeout( () => {
+
+			this.settleTimer = null;
+			this.isSettling = false;
+			if ( this.isOpen && this.lastAtlas && this.lastSnap ) this.drawFull( this.lastAtlas, this.lastSnap, false );
+
+		}, 100 );
 
 	}
 
@@ -269,14 +330,16 @@ export class PCMapUI {
 	private zoomBy( factor: number ) {
 
 		if ( ! this.lastAtlas || ! this.lastSnap ) return;
+		this.cancelSettle();
 		this.metersPerPx *= factor;
 		this.clampView( this.lastAtlas );
-		this.drawFull( this.lastAtlas, this.lastSnap );
+		this.drawFull( this.lastAtlas, this.lastSnap, false );
 
 	}
 
 	open( atlas: MapAtlas, snap: MapSnapshot, title: string ) {
 
+		this.cancelSettle();
 		this.isOpen = true;
 		this.lastAtlas = atlas;
 		this.lastSnap = snap;
@@ -290,23 +353,29 @@ export class PCMapUI {
 		this.hoverWorld = null;
 		this.syncSatelliteToggle( atlas );
 		this.clampView( atlas );
-		this.drawFull( atlas, snap );
+		this.drawFull( atlas, snap, false );
 
 	}
 
 	close() {
 
+		this.cancelSettle();
 		this.isOpen = false;
 		this.drag = null;
 		this.hoverWorld = null;
+		this.lastHoverWorld = null;
 		this.mapCanvas.classList.remove( 'dragging' );
 
 	}
 
 	clearCache() {
 
+		this.cancelSettle();
 		this.lastAtlas = null;
 		this.lastSnap = null;
+		this.lastDrawnSnap = null;
+		this.lastHoverWorld = null;
+		this.baseCache.invalidate();
 
 	}
 
@@ -377,13 +446,19 @@ export class PCMapUI {
 		if ( this.fullTimer <= 0 ) {
 
 			this.fullTimer = 1 / 15;
-			this.drawFull( atlas, typeof snapOrGet === 'function' ? snapOrGet() : snapOrGet );
+			const snap = typeof snapOrGet === 'function' ? snapOrGet() : snapOrGet;
+			if (
+				snap.waypoint === null
+				&& atlas === this.lastAtlas
+				&& ! mapSnapshotChanged( snap, this.lastDrawnSnap )
+			) return;
+			this.drawFull( atlas, snap, this.isSettling );
 
 		}
 
 	}
 
-	drawFull( atlas: MapAtlas, snap: MapSnapshot ) {
+	drawFull( atlas: MapAtlas, snap: MapSnapshot, interactive = false ) {
 
 		this.lastAtlas = atlas;
 		this.lastSnap = snap;
@@ -409,7 +484,13 @@ export class PCMapUI {
 			metersPerPx: this.metersPerPx,
 			style: atlas.hasSatellite() ? this.style : 'scheme',
 			hoverWorld: this.hoverWorld,
+		}, undefined, {
+			baseCache: this.baseCache,
+			interactive,
+			dpr,
 		} );
+		this.lastDrawnSnap = cloneMapSnapshot( snap );
+		this.lastHoverWorld = this.hoverWorld ? { ...this.hoverWorld } : null;
 
 		this.mapCoords.textContent = `${Math.round( snap.x )}, ${Math.round( snap.z )} · ${Math.round( snap.alt )} м · ${compassText( snap.heading )}`;
 		if ( snap.waypoint ) {
@@ -432,7 +513,8 @@ export class PCMapUI {
 
 	redrawFull() {
 
-		if ( this.isOpen && this.lastAtlas && this.lastSnap ) this.drawFull( this.lastAtlas, this.lastSnap );
+		this.baseCache.invalidate();
+		if ( this.isOpen && this.lastAtlas && this.lastSnap ) this.drawFull( this.lastAtlas, this.lastSnap, false );
 
 	}
 
