@@ -56,6 +56,12 @@ export interface FullMapView extends MapView {
 	hoverWorld?: { x: number; z: number } | null;
 }
 
+export interface FullMapDrawOpts {
+	baseCache?: FullMapBaseCache;
+	interactive?: boolean;
+	dpr?: number;
+}
+
 export interface RadarDrawOpts {
 	range: number;
 	style: MapStyle;
@@ -153,9 +159,21 @@ export function radarRangeFor( speedMps: number, altM: number, manualRange?: num
 
 }
 
-function buildingColor( height: number ): string {
+const BUILDING_BUCKETS = 6;
+const VECTOR_BLD_LIMIT = 8000;
+const VECTOR_AREA_LIMIT = 4000;
+const VECTOR_ROAD_LIMIT = 8000;
+
+function buildingBucket( height: number ): number {
 
 	const t = clamp( ( height - 4 ) / 220, 0, 1 );
+	return Math.round( Math.sqrt( t ) * ( BUILDING_BUCKETS - 1 ) );
+
+}
+
+const BUILDING_FILLS: string[] = Array.from( { length: BUILDING_BUCKETS }, ( _, idx ) => {
+
+	const t = idx / ( BUILDING_BUCKETS - 1 );
 	let r: number, g: number, b: number;
 	if ( t < 0.45 ) {
 
@@ -175,7 +193,7 @@ function buildingColor( height: number ): string {
 
 	return `rgb(${r},${g},${b})`;
 
-}
+} );
 
 export interface BuildingLabel {
 	x: number;
@@ -186,6 +204,8 @@ export interface BuildingLabel {
 
 interface IndexedArea {
 	type: string;
+	order: number;
+	fill: string;
 	outer: number[];
 	minX: number;
 	maxX: number;
@@ -206,7 +226,7 @@ interface IndexedRoad {
 interface IndexedBuilding {
 	outer: [ number, number ][];
 	height: number;
-	fill: string;
+	fillIdx: number;
 	minX: number;
 	maxX: number;
 	minZ: number;
@@ -265,10 +285,12 @@ function queryGrid<T extends { minX: number; maxX: number; minZ: number; maxZ: n
 	maxX: number,
 	minZ: number,
 	maxZ: number,
-	limit = Infinity,
-): T[] | null {
+	limit: number,
+	accept: ( item: T ) => boolean,
+	emit: ( item: T ) => void,
+): boolean {
 
-	if ( ! grid.items.length ) return [];
+	if ( ! grid.items.length ) return true;
 	const inv = GRID_N / ( bounds.size || 1 );
 	const c0 = clamp( Math.floor( ( minX - bounds.minX ) * inv ), 0, GRID_N - 1 );
 	const c1 = clamp( Math.floor( ( maxX - bounds.minX ) * inv ), 0, GRID_N - 1 );
@@ -284,7 +306,7 @@ function queryGrid<T extends { minX: number; maxX: number; minZ: number; maxZ: n
 	}
 
 	const ep = grid.epoch;
-	const indices: number[] = [];
+	let count = 0;
 	for ( let r = r0; r <= r1; r ++ ) {
 
 		const row = r * GRID_N;
@@ -298,8 +320,10 @@ function queryGrid<T extends { minX: number; maxX: number; minZ: number; maxZ: n
 				grid.seen[ idx ] = ep;
 				const it = grid.items[ idx ];
 				if ( it.maxX < minX || it.minX > maxX || it.maxZ < minZ || it.minZ > maxZ ) continue;
-				indices.push( idx );
-				if ( indices.length > limit ) return null;
+				if ( ! accept( it ) ) continue;
+				count ++;
+				if ( count > limit ) return false;
+				emit( it );
 
 			}
 
@@ -307,9 +331,7 @@ function queryGrid<T extends { minX: number; maxX: number; minZ: number; maxZ: n
 
 	}
 
-	// Сохраняем исходный порядок слоёв (высота зданий, приоритет дорог, порядок полигонов)
-	indices.sort( ( a, b ) => a - b );
-	return indices.map( ( i ) => grid.items[ i ] );
+	return true;
 
 }
 
@@ -319,16 +341,26 @@ export class MapAtlas {
 	readonly size: number;
 	readonly schemeCanvas: HTMLCanvasElement | null;
 	private satCanvas: HTMLCanvasElement | null;
+	satVersion: number;
 	readonly labels: BuildingLabel[];
 	private areaGrid: SpatialGrid<IndexedArea>;
 	private roadGrid: SpatialGrid<IndexedRoad>;
 	private bldGrid: SpatialGrid<IndexedBuilding>;
+	private bldScratch: IndexedBuilding[][];
+	private areaScratch: IndexedArea[][];
+	private roadScratch: IndexedRoad[][];
+	private roadWidthScratch: Map<number, IndexedRoad[]>;
 
 	constructor( data: WorldMapData, size = 2048 ) {
 
 		this.data = data;
 		this.size = size;
 		this.satCanvas = null;
+		this.satVersion = 0;
+		this.bldScratch = Array.from( { length: BUILDING_BUCKETS }, () => [] );
+		this.areaScratch = Array.from( { length: 7 }, () => [] );
+		this.roadScratch = [ [], [], [] ];
+		this.roadWidthScratch = new Map();
 
 		const bounds = data.bounds;
 		const labels: BuildingLabel[] = [];
@@ -350,7 +382,7 @@ export class MapAtlas {
 
 			}
 
-			indexedBlds.push( { outer: b.outer, height: b.height, fill: buildingColor( b.height ), minX, maxX, minZ, maxZ } );
+			indexedBlds.push( { outer: b.outer, height: b.height, fillIdx: buildingBucket( b.height ), minX, maxX, minZ, maxZ } );
 			if ( b.name ) labels.push( { x: sx / b.outer.length, z: sz / b.outer.length, name: b.name, height: b.height } );
 
 		}
@@ -377,7 +409,17 @@ export class MapAtlas {
 
 				}
 
-				indexedAreas.push( { type: a.type, outer: pts, minX, maxX, minZ, maxZ } );
+				const order = clamp( AREA_ORDER[ a.type ] ?? 0, 0, 6 );
+				indexedAreas.push( {
+					type: a.type,
+					order,
+					fill: AREA_FILL[ a.type ] ?? '#1e3326',
+					outer: pts,
+					minX,
+					maxX,
+					minZ,
+					maxZ,
+				} );
 
 			}
 
@@ -448,6 +490,14 @@ export class MapAtlas {
 
 	}
 
+	private clearVectorScratch() {
+
+		for ( let i = 0; i < this.bldScratch.length; i ++ ) this.bldScratch[ i ].length = 0;
+		for ( let i = 0; i < this.areaScratch.length; i ++ ) this.areaScratch[ i ].length = 0;
+		for ( let i = 0; i < this.roadScratch.length; i ++ ) this.roadScratch[ i ].length = 0;
+
+	}
+
 	// Чёткая векторная отрисовка видимой области (когда зум подробнее растрового атласа).
 	// ctx уже перенесён в центр (cx, cz) (и при необходимости повёрнут для радара).
 	drawVectorRegion(
@@ -458,6 +508,7 @@ export class MapAtlas {
 		halfW: number,
 		halfH: number,
 		satOverlay: boolean,
+		beforeDraw?: () => void,
 	): boolean {
 
 		const bounds = this.data.bounds;
@@ -466,12 +517,69 @@ export class MapAtlas {
 		const minZ = cz - halfH;
 		const maxZ = cz + halfH;
 
-		const blds = satOverlay ? [] : queryGrid( this.bldGrid, bounds, minX, maxX, minZ, maxZ, 5000 );
-		if ( blds === null ) return false;
+		this.clearVectorScratch();
 
-		const areas = queryGrid( this.areaGrid, bounds, minX, maxX, minZ, maxZ, 4000 );
-		const roads = queryGrid( this.roadGrid, bounds, minX, maxX, minZ, maxZ, 6000 );
-		if ( areas === null || roads === null ) return false;
+		if ( ! satOverlay ) {
+
+			const bldOk = queryGrid(
+				this.bldGrid,
+				bounds,
+				minX,
+				maxX,
+				minZ,
+				maxZ,
+				VECTOR_BLD_LIMIT,
+				( b ) => Math.max( b.maxX - b.minX, b.maxZ - b.minZ ) * pxPerM >= 1.5,
+				( b ) => this.bldScratch[ b.fillIdx ].push( b ),
+			);
+			if ( ! bldOk ) {
+
+				this.clearVectorScratch();
+				return false;
+
+			}
+
+		}
+
+		const areaOk = queryGrid(
+			this.areaGrid,
+			bounds,
+			minX,
+			maxX,
+			minZ,
+			maxZ,
+			VECTOR_AREA_LIMIT,
+			( a ) => ( ! satOverlay || a.type === 'water' )
+				&& ( ( a.maxX - a.minX ) * pxPerM >= 1.5 || ( a.maxZ - a.minZ ) * pxPerM >= 1.5 ),
+			( a ) => this.areaScratch[ a.order ].push( a ),
+		);
+		if ( ! areaOk ) {
+
+			this.clearVectorScratch();
+			return false;
+
+		}
+
+		const hideMinorRoads = satOverlay || pxPerM < 0.45;
+		const roadOk = queryGrid(
+			this.roadGrid,
+			bounds,
+			minX,
+			maxX,
+			minZ,
+			maxZ,
+			VECTOR_ROAD_LIMIT,
+			( r ) => ! ( hideMinorRoads && r.kind > 1 ),
+			( r ) => this.roadScratch[ r.kind <= 0 ? 0 : r.kind === 1 ? 1 : 2 ].push( r ),
+		);
+		if ( ! roadOk ) {
+
+			this.clearVectorScratch();
+			return false;
+
+		}
+
+		beforeDraw?.();
 
 		// Фон в границах карты
 		if ( ! satOverlay ) {
@@ -488,96 +596,213 @@ export class MapAtlas {
 
 		}
 
-		// Полигоны (парки, вода, площадки)
-		for ( const a of areas ) {
+		// Полигоны (парки, вода, площадки), батчинг по слою/цвету
+		for ( let order = 0; order < this.areaScratch.length; order ++ ) {
 
-			if ( satOverlay && a.type !== 'water' ) continue;
-			const pts = a.outer;
-			ctx.beginPath();
-			for ( let i = 0; i + 1 < pts.length; i += 2 ) {
+			const list = this.areaScratch[ order ];
+			if ( ! list.length ) continue;
 
-				const px = ( pts[ i ] - cx ) * pxPerM;
-				const py = ( pts[ i + 1 ] - cz ) * pxPerM;
-				if ( i === 0 ) ctx.moveTo( px, py );
-				else ctx.lineTo( px, py );
+			if ( order === 6 ) {
 
-			}
+				// Вода рисуется поверх остальных полигонов единой заливкой и общей обводкой
+				ctx.beginPath();
+				for ( let i = 0; i < list.length; i ++ ) {
 
-			ctx.closePath();
-			ctx.fillStyle = satOverlay ? 'rgba(29, 66, 98, 0.35)' : ( AREA_FILL[ a.type ] ?? '#1e3326' );
-			ctx.fill();
-			if ( a.type === 'water' ) {
+					const pts = list[ i ].outer;
+					for ( let j = 0; j + 1 < pts.length; j += 2 ) {
 
+						const px = ( pts[ j ] - cx ) * pxPerM;
+						const py = ( pts[ j + 1 ] - cz ) * pxPerM;
+						if ( j === 0 ) ctx.moveTo( px, py );
+						else ctx.lineTo( px, py );
+
+					}
+
+					ctx.closePath();
+
+				}
+
+				ctx.fillStyle = satOverlay ? 'rgba(29, 66, 98, 0.35)' : AREA_FILL.water;
+				ctx.fill();
 				ctx.strokeStyle = satOverlay ? 'rgba(120, 185, 240, 0.45)' : '#2b5d82';
 				ctx.lineWidth = Math.max( 1, Math.min( 2.5, pxPerM * 1.2 ) );
 				ctx.stroke();
+				continue;
 
 			}
 
-		}
-
-		// Дороги
-		ctx.lineCap = 'round';
-		ctx.lineJoin = 'round';
-		for ( const r of roads ) {
-
-			if ( satOverlay && r.kind > 1 ) continue;
-			const pts = r.points;
-			const wPx = r.width * pxPerM;
+			// Для остальных типов (в т.ч. если в bucket 0 попали разные неизвестные типы) объединяем подряд идущие по цвету
+			let batchFill = list[ 0 ].fill;
 			ctx.beginPath();
-			for ( let i = 0; i + 1 < pts.length; i += 2 ) {
+			for ( let i = 0; i < list.length; i ++ ) {
 
-				const px = ( pts[ i ] - cx ) * pxPerM;
-				const py = ( pts[ i + 1 ] - cz ) * pxPerM;
-				if ( i === 0 ) ctx.moveTo( px, py );
-				else ctx.lineTo( px, py );
+				const a = list[ i ];
+				if ( a.fill !== batchFill ) {
 
-			}
+					ctx.fillStyle = batchFill;
+					ctx.fill();
+					batchFill = a.fill;
+					ctx.beginPath();
 
-			if ( satOverlay ) {
+				}
 
-				ctx.strokeStyle = r.kind === 0 ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.14)';
-				ctx.lineWidth = Math.max( r.kind === 0 ? 1.8 : 1.1, wPx * 0.85 );
+				const pts = a.outer;
+				for ( let j = 0; j + 1 < pts.length; j += 2 ) {
 
-			} else {
-
-				ctx.strokeStyle = r.kind === 0 ? '#454f68' : r.kind === 1 ? '#363f54' : '#282f40';
-				ctx.lineWidth = Math.max( r.kind === 0 ? 2.2 : r.kind === 1 ? 1.4 : 0.9, wPx );
-
-			}
-
-			ctx.stroke();
-
-		}
-
-		// Здания
-		if ( ! satOverlay && blds.length ) {
-
-			ctx.strokeStyle = '#12151e';
-			ctx.lineWidth = clamp( pxPerM * 0.9, 0.85, 2 );
-			ctx.lineJoin = 'round';
-			for ( const b of blds ) {
-
-				const o = b.outer;
-				ctx.beginPath();
-				for ( let i = 0; i < o.length; i ++ ) {
-
-					const px = ( o[ i ][ 0 ] - cx ) * pxPerM;
-					const py = ( o[ i ][ 1 ] - cz ) * pxPerM;
-					if ( i === 0 ) ctx.moveTo( px, py );
+					const px = ( pts[ j ] - cx ) * pxPerM;
+					const py = ( pts[ j + 1 ] - cz ) * pxPerM;
+					if ( j === 0 ) ctx.moveTo( px, py );
 					else ctx.lineTo( px, py );
 
 				}
 
 				ctx.closePath();
-				ctx.fillStyle = b.fill;
-				ctx.fill();
+
+			}
+
+			ctx.fillStyle = batchFill;
+			ctx.fill();
+
+		}
+
+		// Дороги: от второстепенных (kind = 2) к главным (kind = 0), батчинг по (стиль, квантованная толщина 0.5 px)
+		ctx.lineCap = pxPerM < 0.55 ? 'butt' : 'round';
+		ctx.lineJoin = pxPerM < 0.55 ? 'bevel' : 'round';
+		for ( let k = 2; k >= 0; k -- ) {
+
+			const list = this.roadScratch[ k ];
+			if ( ! list.length ) continue;
+
+			ctx.strokeStyle = satOverlay
+				? ( k === 0 ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.14)' )
+				: ( k === 0 ? '#454f68' : k === 1 ? '#363f54' : '#282f40' );
+			const minW = satOverlay ? ( k === 0 ? 1.8 : 1.1 ) : ( k === 0 ? 2.2 : k === 1 ? 1.4 : 0.9 );
+			const wScale = satOverlay ? pxPerM * 0.85 : pxPerM;
+
+			const groups = this.roadWidthScratch;
+			for ( let i = 0; i < list.length; i ++ ) {
+
+				const r = list[ i ];
+				const rawW = Math.max( minW, r.width * wScale );
+				const qIdx = Math.max( 1, Math.round( rawW * 2 ) );
+				let grp = groups.get( qIdx );
+				if ( ! grp ) {
+
+					grp = [];
+					groups.set( qIdx, grp );
+
+				}
+
+				grp.push( r );
+
+			}
+
+			for ( const [ qIdx, grp ] of groups ) {
+
+				if ( ! grp.length ) continue;
+				ctx.lineWidth = qIdx * 0.5;
+				ctx.beginPath();
+				for ( let i = 0; i < grp.length; i ++ ) {
+
+					const pts = grp[ i ].points;
+					for ( let j = 0; j + 1 < pts.length; j += 2 ) {
+
+						const px = ( pts[ j ] - cx ) * pxPerM;
+						const py = ( pts[ j + 1 ] - cz ) * pxPerM;
+						if ( j === 0 ) ctx.moveTo( px, py );
+						else ctx.lineTo( px, py );
+
+					}
+
+				}
+
 				ctx.stroke();
+				grp.length = 0;
 
 			}
 
 		}
 
+		// Здания: заливка по высотным бакетам (4–6 вызовов), общая обводка только при приближении
+		if ( ! satOverlay ) {
+
+			for ( let bi = 0; bi < BUILDING_BUCKETS; bi ++ ) {
+
+				const list = this.bldScratch[ bi ];
+				if ( ! list.length ) continue;
+				ctx.beginPath();
+				for ( let i = 0; i < list.length; i ++ ) {
+
+					const b = list[ i ];
+					const wPx = ( b.maxX - b.minX ) * pxPerM;
+					const hPx = ( b.maxZ - b.minZ ) * pxPerM;
+					if ( wPx < 3.5 && hPx < 3.5 ) {
+
+						ctx.rect( ( b.minX - cx ) * pxPerM, ( b.minZ - cz ) * pxPerM, wPx, hPx );
+
+					} else {
+
+						const o = b.outer;
+						for ( let j = 0; j < o.length; j ++ ) {
+
+							const px = ( o[ j ][ 0 ] - cx ) * pxPerM;
+							const py = ( o[ j ][ 1 ] - cz ) * pxPerM;
+							if ( j === 0 ) ctx.moveTo( px, py );
+							else ctx.lineTo( px, py );
+
+						}
+
+						ctx.closePath();
+
+					}
+
+				}
+
+				ctx.fillStyle = BUILDING_FILLS[ bi ];
+				ctx.fill();
+
+			}
+
+			if ( pxPerM >= 0.45 ) {
+
+				ctx.strokeStyle = '#12151e';
+				ctx.lineWidth = clamp( pxPerM * 0.9, 0.85, 2 );
+				ctx.lineJoin = pxPerM < 0.55 ? 'bevel' : 'round';
+				ctx.beginPath();
+				let hasStroke = false;
+				for ( let bi = 0; bi < BUILDING_BUCKETS; bi ++ ) {
+
+					const list = this.bldScratch[ bi ];
+					for ( let i = 0; i < list.length; i ++ ) {
+
+						const b = list[ i ];
+						const wPx = ( b.maxX - b.minX ) * pxPerM;
+						const hPx = ( b.maxZ - b.minZ ) * pxPerM;
+						if ( wPx < 3.5 && hPx < 3.5 ) continue;
+						const o = b.outer;
+						for ( let j = 0; j < o.length; j ++ ) {
+
+							const px = ( o[ j ][ 0 ] - cx ) * pxPerM;
+							const py = ( o[ j ][ 1 ] - cz ) * pxPerM;
+							if ( j === 0 ) ctx.moveTo( px, py );
+							else ctx.lineTo( px, py );
+
+						}
+
+						ctx.closePath();
+						hasStroke = true;
+
+					}
+
+				}
+
+				if ( hasStroke ) ctx.stroke();
+
+			}
+
+		}
+
+		this.clearVectorScratch();
 		return true;
 
 	}
@@ -652,6 +877,7 @@ export class MapAtlas {
 		this.drawAreas( ctx, this.data.bounds, S, true );
 		this.drawRoads( ctx, this.data.bounds, S, true );
 		this.satCanvas = canvas;
+		this.satVersion ++;
 
 	}
 
@@ -774,13 +1000,27 @@ export class MapAtlas {
 		if ( ! blds.length ) return;
 		const sorted = [ ...blds ].sort( ( a, b ) => a.height - b.height );
 		const outlineW = Math.max( 0.75, 1.1 * ( S / 1536 ) );
-		ctx.strokeStyle = '#12151e';
-		ctx.lineWidth = outlineW;
-		ctx.lineJoin = 'round';
+
+		// Батчим заливку по высотным бакетам
+		let curIdx = - 1;
 		for ( const b of sorted ) {
 
 			if ( b.outer.length < 3 ) continue;
-			ctx.beginPath();
+			const idx = buildingBucket( b.height );
+			if ( idx !== curIdx ) {
+
+				if ( curIdx >= 0 ) {
+
+					ctx.fillStyle = BUILDING_FILLS[ curIdx ];
+					ctx.fill();
+
+				}
+
+				curIdx = idx;
+				ctx.beginPath();
+
+			}
+
 			for ( let i = 0; i < b.outer.length; i ++ ) {
 
 				const [ px, py ] = worldToAtlas( b.outer[ i ][ 0 ], b.outer[ i ][ 1 ], bounds, S );
@@ -790,11 +1030,38 @@ export class MapAtlas {
 			}
 
 			ctx.closePath();
-			ctx.fillStyle = buildingColor( b.height );
-			ctx.fill();
-			ctx.stroke();
 
 		}
+
+		if ( curIdx >= 0 ) {
+
+			ctx.fillStyle = BUILDING_FILLS[ curIdx ];
+			ctx.fill();
+
+		}
+
+		ctx.strokeStyle = '#12151e';
+		ctx.lineWidth = outlineW;
+		ctx.lineJoin = 'round';
+		ctx.beginPath();
+		let hasStroke = false;
+		for ( const b of sorted ) {
+
+			if ( b.outer.length < 3 ) continue;
+			for ( let i = 0; i < b.outer.length; i ++ ) {
+
+				const [ px, py ] = worldToAtlas( b.outer[ i ][ 0 ], b.outer[ i ][ 1 ], bounds, S );
+				if ( i === 0 ) ctx.moveTo( px, py );
+				else ctx.lineTo( px, py );
+
+			}
+
+			ctx.closePath();
+			hasStroke = true;
+
+		}
+
+		if ( hasStroke ) ctx.stroke();
 
 	}
 
@@ -858,12 +1125,14 @@ function drawMapBase(
 		const rawSat = atlas.data.getSatelliteCanvas?.();
 		if ( rawSat && needVector ) {
 
-			drawAtlasCrop( ctx, atlas, rawSat, cx, cz, pxPerM, halfSpanM );
-			const b = atlas.data.bounds;
-			ctx.fillStyle = 'rgba(13, 15, 22, 0.28)';
-			ctx.fillRect( ( b.minX - cx ) * pxPerM, ( b.minZ - cz ) * pxPerM, b.size * pxPerM, b.size * pxPerM );
-			atlas.drawVectorRegion( ctx, cx, cz, pxPerM, halfW, halfH, true );
-			return;
+			if ( atlas.drawVectorRegion( ctx, cx, cz, pxPerM, halfW, halfH, true, () => {
+
+				drawAtlasCrop( ctx, atlas, rawSat, cx, cz, pxPerM, halfSpanM );
+				const b = atlas.data.bounds;
+				ctx.fillStyle = 'rgba(13, 15, 22, 0.28)';
+				ctx.fillRect( ( b.minX - cx ) * pxPerM, ( b.minZ - cz ) * pxPerM, b.size * pxPerM, b.size * pxPerM );
+
+			} ) ) return;
 
 		}
 
@@ -1190,20 +1459,17 @@ function pickScaleStep( metersPerPx: number ): number {
 
 }
 
-export function drawFullMap(
+function drawFullMapBase(
 	ctx: CanvasRenderingContext2D,
 	w: number,
 	h: number,
 	atlas: MapAtlas,
-	snap: MapSnapshot,
 	view: FullMapView,
-	nowMs?: number,
+	m: ReturnType<typeof colors>,
 ) {
 
-	const m = colors();
 	const mpp = view.metersPerPx || 1;
 	const pxPerM = 1 / mpp;
-	const pulse = ( ( ( nowMs ?? ( typeof performance !== 'undefined' ? performance.now() : 0 ) ) % 1400 ) / 1400 );
 
 	ctx.fillStyle = m.surface;
 	ctx.fillRect( 0, 0, w, h );
@@ -1267,6 +1533,255 @@ export function drawFullMap(
 			if ( placed.length >= 40 ) break;
 
 		}
+
+	}
+
+}
+
+// Кэш статической подложки большой карты (фон, вектор/атлас, сетка, подписи зданий).
+// Позволяет рисовать динамический оверлей за доли миллисекунды, а при драге/зуме — репроецировать кэш.
+export class FullMapBaseCache {
+
+	private canvas: HTMLCanvasElement | null = null;
+	private ctx: CanvasRenderingContext2D | null = null;
+	private valid = false;
+	private atlas: MapAtlas | null = null;
+	private style: MapStyle = 'scheme';
+	private satVersion = - 1;
+	private cx = 0;
+	private cz = 0;
+	private mpp = 1;
+	private w = 0;
+	private h = 0;
+	private dpr = 1;
+	private pw = 0;
+	private ph = 0;
+	private palette = '';
+
+	invalidate() {
+
+		this.valid = false;
+		this.atlas = null;
+
+	}
+
+	hasValid(): boolean {
+
+		return this.valid && this.canvas !== null;
+
+	}
+
+	drawBase(
+		targetCtx: CanvasRenderingContext2D,
+		w: number,
+		h: number,
+		dpr: number,
+		atlas: MapAtlas,
+		view: FullMapView,
+		interactive: boolean,
+		m: ReturnType<typeof colors>,
+	) {
+
+		const effectiveStyle: MapStyle = view.style === 'satellite' && atlas.hasSatellite() ? 'satellite' : 'scheme';
+		const palette = `${m.surface}|${m.onSurfaceVariant}`;
+
+		if (
+			this.valid
+			&& this.canvas
+			&& this.atlas === atlas
+			&& this.style === effectiveStyle
+			&& this.satVersion === atlas.satVersion
+			&& this.cx === view.cx
+			&& this.cz === view.cz
+			&& this.mpp === view.metersPerPx
+			&& this.w === w
+			&& this.h === h
+			&& this.dpr === dpr
+			&& this.palette === palette
+		) {
+
+			targetCtx.drawImage( this.canvas, 0, 0, this.pw, this.ph, 0, 0, w, h );
+			return;
+
+		}
+
+		if ( interactive ) {
+
+			const mpp = view.metersPerPx || 1;
+			const pxPerM = 1 / mpp;
+			targetCtx.fillStyle = m.surface;
+			targetCtx.fillRect( 0, 0, w, h );
+
+			const bgCanvas = atlas.getCanvas( effectiveStyle );
+			if ( bgCanvas ) {
+
+				targetCtx.save();
+				targetCtx.translate( w * 0.5, h * 0.5 );
+				drawAtlasCrop(
+					targetCtx,
+					atlas,
+					bgCanvas,
+					view.cx,
+					view.cz,
+					pxPerM,
+					Math.max( w * 0.5 * mpp + 50, h * 0.5 * mpp + 50 ),
+				);
+				targetCtx.restore();
+
+			}
+
+			if (
+				this.valid
+				&& this.canvas
+				&& this.atlas === atlas
+				&& this.style === effectiveStyle
+				&& this.satVersion === atlas.satVersion
+				&& this.palette === palette
+			) {
+
+				const scale = this.mpp / mpp;
+				const dx = w * 0.5 + ( this.cx - view.cx ) / mpp - this.w * 0.5 * scale;
+				const dy = h * 0.5 + ( this.cz - view.cz ) / mpp - this.h * 0.5 * scale;
+				const dw = this.w * scale;
+				const dh = this.h * scale;
+				const ox = Math.max( 0, Math.min( w, dx + dw ) - Math.max( 0, dx ) );
+				const oy = Math.max( 0, Math.min( h, dy + dh ) - Math.max( 0, dy ) );
+				if ( ox > 0 && oy > 0 && scale >= 0.25 && scale <= 6 ) {
+
+					targetCtx.drawImage( this.canvas, 0, 0, this.pw, this.ph, dx, dy, dw, dh );
+
+				}
+
+			}
+
+			return;
+
+		}
+
+		const pw = Math.max( 1, Math.round( w * dpr ) );
+		const ph = Math.max( 1, Math.round( h * dpr ) );
+		if ( ! this.canvas && typeof document !== 'undefined' ) {
+
+			this.canvas = document.createElement( 'canvas' );
+			this.ctx = this.canvas.getContext( '2d' );
+
+		}
+
+		if ( ! this.canvas || ! this.ctx ) {
+
+			drawFullMapBase( targetCtx, w, h, atlas, view, m );
+			return;
+
+		}
+
+		if ( this.canvas.width !== pw || this.canvas.height !== ph ) {
+
+			this.canvas.width = pw;
+			this.canvas.height = ph;
+
+		}
+
+		this.ctx.setTransform( dpr, 0, 0, dpr, 0, 0 );
+		drawFullMapBase( this.ctx, w, h, atlas, view, m );
+
+		this.valid = true;
+		this.atlas = atlas;
+		this.style = effectiveStyle;
+		this.satVersion = atlas.satVersion;
+		this.cx = view.cx;
+		this.cz = view.cz;
+		this.mpp = view.metersPerPx;
+		this.w = w;
+		this.h = h;
+		this.dpr = dpr;
+		this.pw = pw;
+		this.ph = ph;
+		this.palette = palette;
+
+		targetCtx.drawImage( this.canvas, 0, 0, pw, ph, 0, 0, w, h );
+
+	}
+
+}
+
+export function hoverWorldChanged(
+	a: { x: number; z: number } | null,
+	b: { x: number; z: number } | null,
+	metersPerPx: number,
+): boolean {
+
+	if ( a === b ) return false;
+	if ( ! a || ! b ) return true;
+	const mpp = metersPerPx || 1;
+	return Math.abs( a.x - b.x ) / mpp >= 1 || Math.abs( a.z - b.z ) / mpp >= 1;
+
+}
+
+export function mapSnapshotChanged( a: MapSnapshot | null, b: MapSnapshot | null ): boolean {
+
+	if ( a === b ) return false;
+	if ( ! a || ! b ) return true;
+	if ( Math.abs( a.x - b.x ) > 0.1 || Math.abs( a.z - b.z ) > 0.1 ) return true;
+	let dH = Math.abs( a.heading - b.heading ) % ( Math.PI * 2 );
+	if ( dH > Math.PI ) dH = Math.PI * 2 - dH;
+	if ( dH > 0.0087 ) return true;
+	if ( a.spawn.x !== b.spawn.x || a.spawn.z !== b.spawn.z ) return true;
+	if ( ( a.waypoint === null ) !== ( b.waypoint === null ) ) return true;
+	if ( a.waypoint && b.waypoint && ( a.waypoint.x !== b.waypoint.x || a.waypoint.z !== b.waypoint.z ) ) return true;
+	if ( a.markers.length !== b.markers.length ) return true;
+	for ( let i = 0; i < a.markers.length; i ++ ) {
+
+		const ma = a.markers[ i ], mb = b.markers[ i ];
+		if ( ma.id !== mb.id || ma.x !== mb.x || ma.z !== mb.z || ma.color !== mb.color || ma.label !== mb.label ) return true;
+
+	}
+
+	if ( a.vehicles.length !== b.vehicles.length ) return true;
+	for ( let i = 0; i < a.vehicles.length; i ++ ) {
+
+		const va = a.vehicles[ i ], vb = b.vehicles[ i ];
+		if ( Math.abs( va.x - vb.x ) > 0.1 || Math.abs( va.z - vb.z ) > 0.1 || Math.abs( va.yaw - vb.yaw ) > 0.01 || va.seated !== vb.seated ) return true;
+
+	}
+
+	return false;
+
+}
+
+export function cloneMapSnapshot( snap: MapSnapshot ): MapSnapshot {
+
+	return {
+		...snap,
+		spawn: { ...snap.spawn },
+		waypoint: snap.waypoint ? { ...snap.waypoint } : null,
+		markers: snap.markers.map( ( mk ) => ( { ...mk } ) ),
+		vehicles: snap.vehicles.map( ( v ) => ( { ...v } ) ),
+	};
+
+}
+
+export function drawFullMap(
+	ctx: CanvasRenderingContext2D,
+	w: number,
+	h: number,
+	atlas: MapAtlas,
+	snap: MapSnapshot,
+	view: FullMapView,
+	nowMs?: number,
+	opts?: FullMapDrawOpts,
+) {
+
+	const m = colors();
+	const mpp = view.metersPerPx || 1;
+	const pulse = ( ( ( nowMs ?? ( typeof performance !== 'undefined' ? performance.now() : 0 ) ) % 1400 ) / 1400 );
+
+	if ( opts?.baseCache ) {
+
+		opts.baseCache.drawBase( ctx, w, h, opts.dpr ?? 1, atlas, view, !! opts.interactive, m );
+
+	} else {
+
+		drawFullMapBase( ctx, w, h, atlas, view, m );
 
 	}
 

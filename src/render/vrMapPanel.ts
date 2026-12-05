@@ -2,8 +2,12 @@ import * as THREE from 'three';
 import { colors, alpha, font, icon, shape, parseHints, drawHints } from '../ui/m3.ts';
 import type { Input } from '../physics/input.ts';
 import {
+	FullMapBaseCache,
+	cloneMapSnapshot,
 	drawFullMap,
 	formatDistance,
+	hoverWorldChanged,
+	mapSnapshotChanged,
 	viewToWorld,
 	type MapAtlas,
 	type MapSnapshot,
@@ -13,6 +17,9 @@ import {
 const W = 1024, H = 740;
 const MAP_X = 24, MAP_Y = 82, MAP_W = 976, MAP_H = 550;
 const MIN_MPP = 0.25;
+const PULSE_HZ = 18;
+const SETTLE_DELAY_S = 0.1;
+const MAP_HINTS = parseHints( 'Курок — метка / тянуть · Стик — масштаб' );
 
 const _plane = new THREE.Plane();
 const _ray = new THREE.Ray();
@@ -42,6 +49,17 @@ export type VRMapAction =
 	| { action: 'teleport'; x: number; z: number }
 	| { action: 'close' };
 
+interface DrawnViewState {
+	cx: number;
+	cz: number;
+	mpp: number;
+	style: MapStyle;
+	atlas: MapAtlas | null;
+	hover: MapButtonId | null;
+	hoverWorld: { x: number; z: number } | null;
+	title: string;
+	hasSat: boolean;
+}
 interface DragState {
 	hand: number;
 	startU: number;
@@ -73,9 +91,14 @@ export class VRMapPanel {
 	hover: MapButtonId | null;
 	private hoverWorld: { x: number; z: number } | null;
 	private drag: DragState | null;
-	private redrawTimer: number;
+	private baseCache: FullMapBaseCache;
+	private pulseTimer: number;
+	private settleTimer: number;
+	private needsSettle: boolean;
 	private lastAtlas: MapAtlas | null;
 	private lastSnap: MapSnapshot | null;
+	private lastDrawnSnap: MapSnapshot | null;
+	private lastDrawnView: DrawnViewState | null;
 	private worldTitle: string;
 	private buttons: MapButton[];
 
@@ -93,7 +116,8 @@ export class VRMapPanel {
 
 		this.tex = new THREE.CanvasTexture( this.canvas );
 		this.tex.colorSpace = THREE.SRGBColorSpace;
-		this.tex.anisotropy = 4;
+		this.tex.generateMipmaps = false;
+		this.tex.minFilter = THREE.LinearFilter;
 
 		this.width = 1.08;
 		this.height = 0.78;
@@ -134,9 +158,14 @@ export class VRMapPanel {
 		this.hover = null;
 		this.hoverWorld = null;
 		this.drag = null;
-		this.redrawTimer = 0;
+		this.baseCache = new FullMapBaseCache();
+		this.pulseTimer = 1 / PULSE_HZ;
+		this.settleTimer = 0;
+		this.needsSettle = false;
 		this.lastAtlas = null;
 		this.lastSnap = null;
+		this.lastDrawnSnap = null;
+		this.lastDrawnView = null;
 		this.worldTitle = 'Карта';
 
 		const y = 648, h = 68, g = 10;
@@ -212,8 +241,11 @@ export class VRMapPanel {
 		this.drag = null;
 		this.hover = null;
 		this.hoverWorld = null;
+		this.needsSettle = false;
+		this.settleTimer = 0;
+		this.pulseTimer = 1 / PULSE_HZ;
 		this.clampView( atlas );
-		this.draw( atlas, snap );
+		this.draw( atlas, snap, false );
 
 	}
 
@@ -224,12 +256,15 @@ export class VRMapPanel {
 		this.hover = null;
 		this.hoverWorld = null;
 		this.drag = null;
+		this.needsSettle = false;
+		this.settleTimer = 0;
 
 	}
 
 	redrawIfCached() {
 
-		if ( this.open && this.lastAtlas && this.lastSnap ) this.draw( this.lastAtlas, this.lastSnap );
+		this.baseCache.invalidate();
+		if ( this.open && this.lastAtlas && this.lastSnap ) this.draw( this.lastAtlas, this.lastSnap, false );
 
 	}
 
@@ -237,10 +272,13 @@ export class VRMapPanel {
 
 		this.lastAtlas = null;
 		this.lastSnap = null;
+		this.lastDrawnSnap = null;
+		this.lastDrawnView = null;
+		this.baseCache.invalidate();
 
 	}
 
-	draw( atlas: MapAtlas, snap: MapSnapshot ) {
+	draw( atlas: MapAtlas, snap: MapSnapshot, interactive = false ) {
 
 		this.lastAtlas = atlas;
 		this.lastSnap = snap;
@@ -261,8 +299,7 @@ export class VRMapPanel {
 		c.fillStyle = m.onSurface;
 		c.fillText( this.worldTitle, 32, 46, 440 );
 
-		const hints = parseHints( 'Курок — метка / тянуть · Стик — масштаб' );
-		drawHints( c, hints, 480, 26, W - 512, { size: 17, gap: 8, align: 'right' } );
+		drawHints( c, MAP_HINTS, 480, 26, W - 512, { size: 17, gap: 8, align: 'right' } );
 
 		// Холст карты
 		drawFullMap( this.mapCtx, MAP_W, MAP_H, atlas, snap, {
@@ -271,6 +308,10 @@ export class VRMapPanel {
 			metersPerPx: this.metersPerPx,
 			style: hasSat ? this.style : 'scheme',
 			hoverWorld: this.hoverWorld,
+		}, undefined, {
+			baseCache: this.baseCache,
+			interactive,
+			dpr: 1,
 		} );
 
 		c.save();
@@ -350,6 +391,18 @@ export class VRMapPanel {
 
 		}
 
+		this.lastDrawnSnap = cloneMapSnapshot( snap );
+		this.lastDrawnView = {
+			cx: this.cx,
+			cz: this.cz,
+			mpp: this.metersPerPx,
+			style: this.style,
+			atlas,
+			hover: this.hover,
+			hoverWorld: this.hoverWorld ? { ...this.hoverWorld } : null,
+			title: this.worldTitle,
+			hasSat,
+		};
 		this.tex.needsUpdate = true;
 
 	}
@@ -367,7 +420,9 @@ export class VRMapPanel {
 		let hover: MapButtonId | null = null;
 		let hoverWorld: { x: number; z: number } | null = null;
 		let result: VRMapAction | null = null;
-		let dirty = false;
+		let stickZooming = false;
+		let draggingMap = false;
+		let discreteChange = false;
 
 		// Плавный масштаб от стика
 		const sy = Math.abs( input.look.y ) > Math.abs( input.move.y ) ? input.look.y : input.move.y;
@@ -375,7 +430,7 @@ export class VRMapPanel {
 
 			this.metersPerPx *= Math.exp( - sy * 1.8 * dt );
 			this.clampView( atlas );
-			dirty = true;
+			stickZooming = true;
 
 		}
 
@@ -450,13 +505,13 @@ export class VRMapPanel {
 
 					this.metersPerPx *= 0.72;
 					this.clampView( atlas );
-					dirty = true;
+					discreteChange = true;
 
 				} else if ( btn.id === 'zoom-out' ) {
 
 					this.metersPerPx *= 1.38;
 					this.clampView( atlas );
-					dirty = true;
+					discreteChange = true;
 
 				} else if ( btn.id === 'center' ) {
 
@@ -464,12 +519,12 @@ export class VRMapPanel {
 					this.cx = snap.x;
 					this.cz = snap.z;
 					this.clampView( atlas );
-					dirty = true;
+					discreteChange = true;
 
 				} else if ( btn.id === 'style' && hasSat ) {
 
 					this.style = this.style === 'satellite' ? 'scheme' : 'satellite';
-					dirty = true;
+					discreteChange = true;
 
 				} else if ( btn.id === 'clear-wp' && getSnap().waypoint ) {
 
@@ -508,7 +563,7 @@ export class VRMapPanel {
 						this.cx -= ( u - this.drag.lastU ) * this.metersPerPx;
 						this.cz -= ( v - this.drag.lastV ) * this.metersPerPx;
 						this.clampView( atlas );
-						dirty = true;
+						draggingMap = true;
 
 					}
 
@@ -525,7 +580,6 @@ export class VRMapPanel {
 					}
 
 					this.drag = null;
-					dirty = true;
 
 				}
 
@@ -533,15 +587,73 @@ export class VRMapPanel {
 
 		}
 
-		if ( hover !== this.hover ) dirty = true;
 		this.hover = hover;
 		this.hoverWorld = hoverWorld;
 
-		this.redrawTimer -= dt;
-		if ( dirty || this.redrawTimer <= 0 || result ) {
+		const isInteractiveNow = stickZooming || draggingMap;
+		if ( isInteractiveNow ) {
 
-			this.redrawTimer = 1 / 20;
-			this.draw( atlas, getSnap() );
+			this.needsSettle = true;
+			this.settleTimer = SETTLE_DELAY_S;
+
+		} else if ( discreteChange ) {
+
+			this.needsSettle = false;
+			this.settleTimer = 0;
+
+		}
+
+		let settleDue = false;
+		if ( ! isInteractiveNow && this.needsSettle ) {
+
+			this.settleTimer -= dt;
+			if ( this.settleTimer <= 0 ) {
+
+				this.needsSettle = false;
+				this.settleTimer = 0;
+				settleDue = true;
+
+			}
+
+		}
+
+		const snap = getSnap();
+		const hasSat = atlas.hasSatellite();
+		const ld = this.lastDrawnView;
+		const viewChanged = ! ld
+			|| ld.atlas !== atlas
+			|| ld.cx !== this.cx
+			|| ld.cz !== this.cz
+			|| ld.mpp !== this.metersPerPx
+			|| ld.style !== this.style
+			|| ld.hasSat !== hasSat
+			|| ld.title !== this.worldTitle;
+		const uiChanged = ! ld
+			|| ld.hover !== this.hover
+			|| hoverWorldChanged( this.hoverWorld, ld.hoverWorld, this.metersPerPx );
+		const snapChanged = mapSnapshotChanged( snap, this.lastDrawnSnap );
+
+		let pulseChanged = false;
+		if ( snap.waypoint !== null ) {
+
+			this.pulseTimer -= dt;
+			if ( this.pulseTimer <= 0 ) {
+
+				this.pulseTimer = 1 / PULSE_HZ;
+				pulseChanged = true;
+
+			}
+
+		} else {
+
+			this.pulseTimer = 1 / PULSE_HZ;
+
+		}
+
+		if ( discreteChange || viewChanged || uiChanged || snapChanged || pulseChanged || settleDue ) {
+
+			const interactive = isInteractiveNow || this.needsSettle;
+			this.draw( atlas, snap, interactive );
 
 		}
 
