@@ -59,9 +59,9 @@ const _s = new THREE.Vector3();
 // Иконки Material Symbols у кнопок меню
 const ICON_OF: Record<string, string> = {
 	'exit-vehicle': 'logout', recenter: 'airline_seat_recline_normal',
-	respawn: 'restart_alt', comfort: 'visibility', 'clear-vehicles': 'delete_sweep', 'page:settings': 'settings', 'page:maps': 'map', 'page:mods': 'hub',
+	respawn: 'restart_alt', comfort: 'visibility', 'clear-vehicles': 'delete_sweep', 'page:settings': 'settings', 'page:maps': 'public', 'open-map': 'map', 'page:mods': 'hub',
 	'exit-vr': 'logout', 'exit-pc': 'logout', close: 'play_arrow', 'page:main': 'arrow_back', 'page:areas': 'palette', 'area-reset': 'restart_alt',
-	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest', 'layer:imagery': 'public', 'layer:nearDetail': 'domain',
+	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest', 'layer:imagery': 'public', 'layer:nearDetail': 'domain', 'layer:radar': 'my_location',
 	'map:test': 'location_city', 'page:heroes': 'expand_more', 'page:vehicles': 'expand_more',
 };
 const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды', heroes: 'Герои', vehicles: 'Транспорт' };
@@ -245,7 +245,7 @@ export class VRMenu {
 			const web = s.web || { range: 80, len: 80 };
 			stepper( 'web:range', 'Дальность паутины', `${web.range} м`, 40, 502, 478 );
 			stepper( 'web:len', 'Длина нити', `${web.len} м`, 522, W - 40, 478 );
-			row( 552, [ { id: 'page:areas', label: 'Полигоны и цвета' }, { id: 'layer:nearDetail', label: 'Детализация вблизи', active: L.nearDetail !== false } ], 62 );
+			row( 552, [ { id: 'page:areas', label: 'Полигоны и цвета' }, { id: 'layer:nearDetail', label: 'Детализация вблизи', active: L.nearDetail !== false }, { id: 'layer:radar', label: 'Радар', active: L.radar !== false } ], 62 );
 			row( 640, [ { id: 'page:main', label: 'Назад' }, { id: 'close', label: 'Продолжить', primary: true } ], 78 );
 			this.buttons = B;
 			return;
@@ -360,7 +360,8 @@ export class VRMenu {
 			{ id: 'page:settings', label: 'Настройки' },
 		], 62 );
 		row( 512, [
-			{ id: 'page:maps', label: `Карта: ${s.worldTitle || s.world}`, disabled: s.loading },
+			{ id: 'open-map', label: 'Карта' },
+			{ id: 'page:maps', label: `Мир: ${s.worldTitle || s.world}`, disabled: s.loading },
 			{ id: 'page:mods', label: 'Моды' },
 			{ id: s.vr ? 'exit-vr' : 'exit-pc', label: s.vr ? 'Выйти из VR' : 'В главное меню' },
 		], 62 );

@@ -4,7 +4,7 @@ import type { Input } from '../physics/input.ts';
 const _v = new THREE.Vector3();
 
 // Режим без шлема: мышь + клавиатура. Обе «руки» целятся в перекрестие.
-// ЛКМ — правая рука, ПКМ — левая. Shift — оба хвата, Пробел — A, C/Ctrl — клик стика, Tab/M — меню, F — X.
+// ЛКМ — правая рука, ПКМ — левая. Shift — оба хвата, Пробел — A, C/Ctrl — клик стика, Tab — меню, M — карта, Z — масштаб радара, F — X.
 // Профиль 'odm': кнопки мыши — хваты (гарпуны), Shift — рывок тросов на себя.
 export class DesktopInput {
 
@@ -17,7 +17,7 @@ export class DesktopInput {
 	locked: boolean;
 	profile: string;
 	onLockChange?: ( locked: boolean ) => void;
-	onKey?: ( code: string ) => void;
+	onKey?: ( code: string ) => boolean | void;
 
 	constructor( dom: HTMLElement ) {
 
@@ -62,7 +62,13 @@ export class DesktopInput {
 			if ( ! this.locked ) return;
 			this.keys.add( e.code );
 			if ( e.code === 'Tab' || e.code === 'Space' ) e.preventDefault();
-			this.onKey?.( e.code );
+			if ( e.repeat ) return;
+			if ( this.onKey?.( e.code ) === true ) {
+
+				e.preventDefault();
+				e.stopPropagation();
+
+			}
 
 		} );
 		document.addEventListener( 'keyup', ( e ) => this.keys.delete( e.code ) );
@@ -93,7 +99,7 @@ export class DesktopInput {
 		input.b = k.has( 'KeyR' );
 		input.x = k.has( 'KeyF' );
 		input.y = false;
-		input.menu = k.has( 'KeyM' ) || k.has( 'Tab' );
+		input.menu = k.has( 'Tab' );
 		input.bank = this.axis( 'KeyA', 'KeyD' );
 		const shift = k.has( 'ShiftLeft' ) || k.has( 'ShiftRight' );
 

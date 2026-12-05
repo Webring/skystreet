@@ -29,6 +29,16 @@ export interface CarvedCrater {
 	depth: number;
 }
 
+export interface WorldMapData {
+	bounds: { minX: number; minZ: number; size: number };
+	buildings: { outer: [ number, number ][]; height: number; name?: string }[];
+	roads?: { points: number[]; width: number; kind: number }[];
+	areas?: { outer: number[]; type: string }[];
+	grid?: { period: number; street: number; half: number };
+	getSatelliteCanvas?: () => HTMLCanvasElement | null;
+	onSatelliteReady?: ( cb: () => void ) => void;
+}
+
 // Загруженный мир: тестовый город или карта .flymap
 export interface GameWorld {
 	id?: string;
@@ -44,6 +54,9 @@ export interface GameWorld {
 	buildingCount: number;
 	roadCount?: number;
 	treeCount?: number;
+	mapData?: WorldMapData;
+	surfaceHeightAt?( x: number, z: number ): number;
+	ensureCollisionAt?( x: number, z: number ): void;
 	// слои, которые можно выключить в настройках (физику они не трогают)
 	layers: Record<string, THREE.Object3D>;
 	setLayer( name: string, on: boolean ): void;

@@ -13,6 +13,9 @@ import type { WorldBuilding, WorldData, WorldRoad } from './flymap/format.ts';
 import { decodeTerrainQ16, decodeWorld, scatterTrees } from './flymap/binary.ts';
 import type { GameWorld, Runway } from './world.ts';
 
+const _rayOrigin = new THREE.Vector3();
+const _rayDown = new THREE.Vector3( 0, - 1, 0 );
+
 const pairs = ( flat: number[] ) => {
 
 	const r: XZ[] = [];
@@ -312,17 +315,27 @@ export async function createPackageWorld(
 
 	// Спутник догружается в фоне: из пакета или из сети (первый источник, который ответил)
 	const imagery: { source: string | null; zoom: number | null } = { source: null, zoom: null }; // что легло подложкой (для статуса и автотестов)
-	let satTexture: THREE.Texture | null = null, satOn = true;
+	let satTexture: THREE.Texture | null = null, satOn = true, disposed = false;
+	const satReadyCbs: ( () => void )[] = [];
 	const imageryPromise = sources.length ? loadGroundImagery( sources, frame, bounds, {
 		maxPx: imageryMaxSize,
 		anisotropy,
 		onProgress: ( f ) => onProgress?.( `Спутник: ${Math.round( f * 100 )}%` ),
 	} ).then( ( got ) => {
 
+		if ( disposed ) {
+
+			got?.texture?.dispose();
+			return null;
+
+		}
+
 		if ( ! got ) throw new Error( 'ни один источник спутника не ответил' );
 		imagery.source = got.source.kind;
 		imagery.zoom = got.z;
 		satTexture = got.texture;
+		for ( const cb of satReadyCbs ) cb();
+		satReadyCbs.length = 0;
 		if ( ! satOn ) return got.texture;
 		groundMat.map = got.texture;
 		groundMat.color.set( 0xffffff );
@@ -380,6 +393,8 @@ export async function createPackageWorld(
 		},
 		dispose() {
 
+			disposed = true;
+			satReadyCbs.length = 0;
 			detail?.dispose();
 			chunks.dispose();
 
@@ -402,6 +417,35 @@ export async function createPackageWorld(
 		roadCount: ( data.roads || [] ).length,
 		treeCount: chunks.trees.count,
 		spawnName: sb?.name,
+		mapData: {
+			bounds,
+			buildings: blds.map( ( b ) => ( { outer: b.outer, height: Math.max( 0, b.top - b.ground ), name: b.name } ) ),
+			roads: ( data.roads || [] ).map( ( r ) => ( { points: r.p, width: r.w, kind: r.k } ) ),
+			areas: ( data.areas || [] ).map( ( a ) => ( { outer: a.o, type: areaType( a ) } ) ),
+			getSatelliteCanvas: () => ( satTexture?.image as HTMLCanvasElement | null ) ?? null,
+			onSatelliteReady: ( cb ) => {
+
+				if ( disposed ) return;
+				if ( satTexture ) cb();
+				else satReadyCbs.push( cb );
+
+			},
+		},
+		ensureCollisionAt: ( x, z ) => chunks.ensureCollisionAt( x, z ),
+		surfaceHeightAt( x, z ) {
+
+			let y = chunks.surfaceHeightAt( x, z );
+			if ( collision.meshes.size ) {
+
+				_rayOrigin.set( x, Math.max( y + 100, 1400 ), z );
+				const hit = collision.raycast( _rayOrigin, _rayDown, 3000 );
+				if ( hit && hit.point.y > y ) y = hit.point.y;
+
+			}
+
+			return y;
+
+		},
 		...createWorldEditors( {
 			group,
 			collision,

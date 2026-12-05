@@ -31,6 +31,8 @@ async function shot( name ) {
 		const g = window.__game;
 		document.getElementById( 'hud' ).hidden = true;
 		document.getElementById( 'cross' ).hidden = true;
+		const r = document.getElementById( 'radar' );
+		if ( r ) r.hidden = true;
 		g.banner.timer = 0; // в ручном режиме табличка спрячется на следующей отрисовке
 
 	} );
