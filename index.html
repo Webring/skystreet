@@ -54,6 +54,38 @@
 				</details>
 			</section>
 
+			<section class="section" id="mp-section">
+				<div class="section-head"><span class="icon">group</span><div><h2>Мультиплеер</h2><p>Летайте вместе: одна комната, одна карта</p></div></div>
+				<div class="mp-fields">
+					<label class="search"><span class="icon">meeting_room</span><input id="mp-room" type="text" maxlength="32" placeholder="Комната: общая" autocomplete="off" spellcheck="false" /></label>
+					<label class="search"><span class="icon">dns</span><input id="mp-server" type="text" placeholder="Сервер, например 192.168.1.5:7777" autocomplete="off" spellcheck="false" inputmode="url" /></label>
+				</div>
+				<p class="mp-hint">Пустой адрес: сервер на этом же компьютере (<code>bun run dev</code> и <code>bun run server</code>)</p>
+				<div class="add-row">
+					<button id="mp-connect" class="btn filled"><span class="icon">login</span><span class="label">Подключиться</span></button>
+					<button id="mp-invite" class="btn tonal" disabled><span class="icon">link</span>Ссылка для друзей</button>
+				</div>
+				<p id="mp-status" class="status idle" role="status">Не подключено</p>
+				<div class="map-list" id="mp-players"></div>
+			</section>
+
+			<section class="section" id="skin-section">
+				<div class="section-head"><span class="icon">checkroom</span><div><h2>Персонаж</h2><p>Ник и скин: так тебя видят другие игроки</p></div></div>
+				<label class="search"><span class="icon">badge</span><input id="mp-name" type="text" maxlength="20" placeholder="Ник" autocomplete="nickname" spellcheck="false" /></label>
+				<div class="skin-layout">
+					<canvas id="skin-preview" class="skin-preview" width="220" height="300"></canvas>
+					<div class="skin-side">
+						<div class="skin-grid" id="skins"></div>
+						<p class="group-label">Шлем</p>
+						<div class="chips" id="skin-helmets"></div>
+						<p class="group-label">Костюм</p>
+						<div class="chips" id="skin-suits"></div>
+						<p class="group-label">Цвета</p>
+						<div class="skin-colors" id="skin-colors"></div>
+					</div>
+				</div>
+			</section>
+
 			<section class="section">
 				<div class="section-head"><span class="icon">hub</span><div><h2>Моды</h2><p>Сценарии и эффекты в формате .flymod</p></div></div>
 				<div class="map-list" id="mods">
