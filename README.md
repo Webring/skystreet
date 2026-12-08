@@ -34,6 +34,10 @@ You can build a map of any place right in the browser with the [map maker](https
 
 You can also share collections of maps and mods (`.flymod`) via a GitHub repository right on the start page: [how to publish a repository](docs/repos.md).
 
+## Together
+
+Fly with friends: everyone in a room sees each other's avatars, hero gear and vehicles. Pick a nickname and a skin: one of 8 ready ones, or your own helmet, suit and colors. Send a link, and friends land in your room. The multiplayer server is a small program you run yourself: [how to start a server](docs/multiplayer.md).
+
 ## Run it yourself
 
 You need [Bun](https://bun.sh) 1.4 or newer.
@@ -49,4 +53,4 @@ Open `https://<your computer's IP>:5173` in the Quest browser on the same Wi-Fi.
 
 Skystreet is free for noncommercial use: play it, share it, change it. It's licensed under [PolyForm Noncommercial 1.0.0](LICENSE.md). For commercial use, ask the author.
 
-Other parts keep their own licenses: Three.js and three-mesh-bvh (MIT), Leaflet (BSD-2-Clause), the Roboto Flex font (OFL 1.1) and Material Symbols icons (Apache 2.0, [details](src/fonts/LICENSES.md)). Map data © OpenStreetMap contributors (ODbL). Satellite imagery belongs to its providers.
+Other parts keep their own licenses: Three.js and three-mesh-bvh (MIT), Leaflet (BSD-2-Clause), the Roboto Flex font (OFL 1.1) and Material Symbols icons (Apache 2.0, [details](src/fonts/LICENSES.md)). The multiplayer server is built from Rust crates under MIT, Apache 2.0, ISC and BSD licenses (listed in `server/Cargo.lock`). Map data © OpenStreetMap contributors (ODbL). Satellite imagery belongs to its providers.

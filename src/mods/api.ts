@@ -8,7 +8,7 @@ import type { VRMenu } from '../render/vrMenu.ts';
 import type { VehicleManager } from '../vehicles/manager.ts';
 import type { GameWorld, RemovedBuildings, RemovedTrees, CarvedCrater } from '../world/world.ts';
 import type { ModManifest } from './format.ts';
-import type { HeroDef, VehicleDef } from '../content/types.ts';
+import type { HeroDef, SkinDef, VehicleDef } from '../content/types.ts';
 import type { ModLib } from './lib.ts';
 
 export interface ModActionOptions {
@@ -97,6 +97,7 @@ export interface ModApi {
 	readonly lib: ModLib;
 	registerHero( def: HeroDef ): () => void;
 	registerVehicle( def: VehicleDef ): () => void;
+	registerSkin( def: SkinDef ): () => void;
 }
 
 export interface BuiltinMod {

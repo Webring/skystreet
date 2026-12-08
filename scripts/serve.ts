@@ -13,7 +13,8 @@ import { devCertificate, lanAddresses } from './lib/cert.ts';
 import { readPackage } from './lib/flymap.ts';
 
 const preview = process.argv.includes( '--preview' );
-const port = preview ? 4173 : 5173;
+const MP_UPSTREAM = process.env.SKYSTREET_SERVER || 'ws://127.0.0.1:7777/ws';
+const port = Number( process.env.PORT ) || ( preview ? 4173 : 5173 );
 const MAPS = path.resolve( 'maps' );
 const DIST = path.resolve( 'dist' );
 
@@ -63,7 +64,66 @@ if ( preview && ! fs.existsSync( path.join( DIST, 'index.html' ) ) ) {
 
 }
 
-const common = { port, hostname: '0.0.0.0', tls: await devCertificate(), fetch: notFound };
+interface ProxyData {
+	up: WebSocket | null;
+	queue: ( string | Uint8Array<ArrayBuffer> )[];
+}
+
+const UPSTREAM_DOWN = 'сервер мультиплеера не запущен: bun run server';
+
+function closeCode( code: number ) {
+
+	return code === 1000 || ( code >= 3000 && code <= 4999 ) ? code : 1011;
+
+}
+
+const websocket: Bun.WebSocketHandler<ProxyData> = {
+	open( ws ) {
+
+		const up = new WebSocket( MP_UPSTREAM );
+		up.binaryType = 'arraybuffer';
+		ws.data.up = up;
+		let opened = false;
+		up.addEventListener( 'open', () => {
+
+			opened = true;
+			for ( const m of ws.data.queue ) up.send( m );
+			ws.data.queue = [];
+
+		} );
+		up.addEventListener( 'message', ( e ) => ws.send( e.data as string | ArrayBuffer ) );
+		up.addEventListener( 'close', ( e ) => ws.close( opened ? closeCode( e.code ) : 1011, opened ? e.reason : UPSTREAM_DOWN ) );
+		up.addEventListener( 'error', () => {
+
+			if ( ! opened ) console.warn( `Мультиплеер: ${MP_UPSTREAM} не отвечает (${UPSTREAM_DOWN})` );
+
+		} );
+
+	},
+	message( ws, msg ) {
+
+		const up = ws.data.up;
+		const data = typeof msg === 'string' ? msg : new Uint8Array( msg );
+		if ( up && up.readyState === WebSocket.OPEN ) up.send( data );
+		else if ( ws.data.queue.length < 16 ) ws.data.queue.push( data );
+
+	},
+	close( ws ) {
+
+		ws.data.up?.close();
+
+	},
+};
+
+function fetch( req: Request, server: Bun.Server<ProxyData> ) {
+
+	if ( new URL( req.url ).pathname !== '/ws' ) return notFound();
+	if ( server.upgrade( req, { data: { up: null, queue: [] } } ) ) return undefined;
+	return new Response( 'Нужно WebSocket-соединение', { status: 426 } );
+
+}
+
+const common = { port, hostname: '0.0.0.0', tls: await devCertificate(), fetch, websocket };
 const server = preview
 	? Bun.serve( { ...common, routes: { ...mapRoutes, '/*': { dir: DIST } } } )
 	// console: логи из браузера (и из шлема) печатаются здесь же
@@ -72,3 +132,4 @@ const server = preview
 console.log( `${preview ? 'Сборка из dist/' : 'Skystreet'}: ${server.url.href.replace( '0.0.0.0', 'localhost' )}` );
 for ( const ip of lanAddresses() ) console.log( `  в шлеме: https://${ip}:${port}` );
 console.log( 'Сертификат самоподписанный: браузер предупредит — «Дополнительно» → «Перейти на сайт».' );
+console.log( `Мультиплеер: /ws → ${MP_UPSTREAM} (сервер: bun run server)` );

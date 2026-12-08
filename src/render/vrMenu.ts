@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { colors, alpha, font, icon, shape, parseHints, drawHints, type Colors } from '../ui/m3.ts';
 import type { Input } from '../physics/input.ts';
+import type { NetMenuState, SkinMenuState } from '../net/multiplayer.ts';
+import { COLOR_SLOTS } from '../skins/skins.ts';
 
 // Элемент меню в пикселях canvas: кнопка (id), полоска значения (bar), подпись (text: true) или образец цвета (swatch)
 interface MenuItem {
@@ -45,6 +47,8 @@ export interface MenuState {
 	web?: { range: number; len: number };
 	areaTypes?: string[];
 	areas?: Record<string, { c: string; o: number }>;
+	net?: NetMenuState;
+	skin?: SkinMenuState;
 }
 
 const W = 1024, H = 760;
@@ -63,8 +67,9 @@ const ICON_OF: Record<string, string> = {
 	'exit-vr': 'logout', 'exit-pc': 'logout', close: 'play_arrow', 'page:main': 'arrow_back', 'page:areas': 'palette', 'area-reset': 'restart_alt',
 	'layer:roads': 'add_road', 'layer:lawns': 'park', 'layer:grass': 'grass', 'layer:fences': 'fence', 'layer:trees': 'forest', 'layer:imagery': 'public', 'layer:nearDetail': 'domain', 'layer:radar': 'my_location',
 	'map:test': 'location_city', 'page:heroes': 'expand_more', 'page:vehicles': 'expand_more',
+	'page:players': 'group', 'page:skin': 'checkroom',
 };
-const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды', heroes: 'Герои', vehicles: 'Транспорт' };
+const PAGE_TITLE: Record<string, string> = { main: 'Меню', settings: 'Настройки', areas: 'Полигоны', maps: 'Карта', mods: 'Моды', heroes: 'Герои', vehicles: 'Транспорт', players: 'Мультиплеер', skin: 'Скин' };
 const HERO_ROW = 5;
 const SPAWN_ROWS = 8;
 
@@ -252,6 +257,54 @@ export class VRMenu {
 
 		}
 
+		if ( this.page === 'players' ) {
+
+			const n = s.net;
+			const on = !! n && n.state !== 'off' && n.state !== 'error';
+			row( 124, [ { id: 'net:toggle', label: on ? 'Отключиться' : 'Подключиться', icon: on ? 'link_off' : 'link', primary: ! on } ], 66 );
+			( n?.players || [] ).slice( 0, 6 ).forEach( ( p, i ) => {
+
+				const y = 214 + i * 70, h = 60;
+				B.push( { swatch: p.color, x: 40, y: y + 14, w: 32, h: 32, disabled: true } );
+				B.push( { text: true, label: `${p.name} · ${p.detail}`, x: 88, y, w: 600, h } );
+				B.push( { id: `net:goto:${p.id}`, label: 'К игроку', icon: 'near_me', x: 704, y, w: 280, h, disabled: ! p.here } );
+
+			} );
+			row( 650, [ { id: 'page:main', label: 'Назад' }, { id: 'close', label: 'Продолжить', primary: true } ], 72 );
+			this.buttons = B;
+			return;
+
+		}
+
+		if ( this.page === 'skin' ) {
+
+			const k = s.skin;
+			const presets = ( k?.presets || [] ).slice( 0, 8 );
+			for ( let i = 0; i < presets.length; i += 4 ) {
+
+				const items: RowItem[] = presets.slice( i, i + 4 ).map( ( p ) => ( { id: 'skin:preset:' + p.id, label: p.name, active: p.active } ) );
+				while ( items.length < 4 ) items.push( { spacer: true } );
+				row( 124 + ( i / 4 ) * 70, items, 60 );
+
+			}
+
+			stepper( 'skin:helmet', 'Шлем', k?.helmet ?? '', 40, 502, 290 );
+			stepper( 'skin:suit', 'Костюм', k?.suit ?? '', 522, W - 40, 290 );
+			COLOR_SLOTS.forEach( ( slot, i ) => {
+
+				const y = 392 + i * 70, h = 60;
+				B.push( { text: true, label: slot, x: 40, y, w: 180, h } );
+				B.push( { id: `skin:color:${i}:-`, label: '‹', x: 230, y, w: 70, h } );
+				B.push( { swatch: k?.colors[ i ] ?? '#888888', x: 310, y, w: 200, h, disabled: true } );
+				B.push( { id: `skin:color:${i}:+`, label: '›', x: 520, y, w: 70, h } );
+
+			} );
+			row( 650, [ { id: 'page:main', label: 'Назад' }, { id: 'close', label: 'Продолжить', primary: true } ], 72 );
+			this.buttons = B.filter( ( b ) => ! b.spacer );
+			return;
+
+		}
+
 		if ( this.page === 'maps' ) {
 
 			// тестовый город + установленные пакеты .flymap, по два в ряд
@@ -365,7 +418,12 @@ export class VRMenu {
 			{ id: 'page:mods', label: 'Моды' },
 			{ id: s.vr ? 'exit-vr' : 'exit-pc', label: s.vr ? 'Выйти из VR' : 'В главное меню' },
 		], 62 );
-		row( 626, [ { id: 'close', label: 'Продолжить', primary: true } ], 78 );
+		const online = s.net?.state === 'online';
+		row( 626, [
+			{ id: 'page:players', label: online ? `Игроки: ${( s.net?.players.length ?? 0 ) + 1}` : 'Мультиплеер', active: online },
+			{ id: 'page:skin', label: 'Скин' },
+			{ id: 'close', label: 'Продолжить', primary: true },
+		], 78 );
 		this.buttons = B;
 
 	}
@@ -437,6 +495,16 @@ export class VRMenu {
 		} else if ( this.page === 'areas' ) {
 
 			label( 'Цвет: стрелки, плотность: − и +, 0% скрывает. «Земля» красит снимок', 96 );
+
+		} else if ( this.page === 'players' ) {
+
+			label( s.net?.text ?? 'Не подключено', 96 );
+			if ( ! s.net?.players.length ) label( s.net?.state === 'online' ? 'Пока никого: позови друзей ссылкой со страницы игры' : 'Сервер, комнату и ник задай на странице игры', 240 );
+
+		} else if ( this.page === 'skin' ) {
+
+			label( `Ник: ${s.skin?.name ?? ''} · меняется на странице игры`, 96 );
+			label( 'Цвета: стрелки листают палитру, любой цвет можно выбрать на странице игры', 374 );
 
 		} else {
 

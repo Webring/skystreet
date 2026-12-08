@@ -83,6 +83,15 @@ export interface VehicleDef {
 	spawn?( m: VehicleManager, v: Vehicle, feet: THREE.Vector3, yaw: number, variant: string ): void;
 }
 
+export interface SkinDef {
+	id: string;
+	name: string;
+	icon?: string;
+	helmet: string;
+	suit: string;
+	colors: string[];
+}
+
 export function spawnsOf( def: VehicleDef ): VehicleSpawn[] {
 
 	return def.spawns ?? [ { id: def.id, label: def.label, icon: def.icon } ];

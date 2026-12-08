@@ -109,3 +109,52 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+
+  server:
+    if: ${{ !inputs.upload_pages }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+
+      - name: Format
+        run: cargo fmt --manifest-path server/Cargo.toml --check
+
+      - name: Clippy
+        run: cargo clippy --manifest-path server/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --manifest-path server/Cargo.toml --locked
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile
+
+      - name: Multiplayer in two browsers
+        run: |
+          set -euo pipefail
+          CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME_BIN" ]; then
+            echo "Chrome/Chromium не найден на раннере" >&2
+            exit 1
+          fi
+          CHROME="$CHROME_BIN" SHOTS=tools/shots bun run mp:smoke
+
+      - name: Upload multiplayer shots on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mp-shots-${{ github.run_id }}
+          path: tools/shots
+          if-no-files-found: ignore
+          retention-days: 7

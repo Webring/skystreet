@@ -43,6 +43,8 @@ import { PCMapUI } from './render/pcMapUi.ts';
 import { WaypointBeacon } from './render/waypointBeacon.ts';
 import { MapAtlas, RADAR_RANGES, compassHeading, type MapMarker, type MapSnapshot, type MapWaypoint } from './render/worldMap.ts';
 import { parseHints, onFonts } from './ui/m3.ts';
+import { Multiplayer } from './net/multiplayer.ts';
+import type { PoseFrame } from './net/protocol.ts';
 
 // Ручки для автотестов и скриншотов (tools/*.ts): объект собирает loadWorld(), внутри — всё подряд.
 // До первой загрузки мира его нет: игра читает его через ?., а инструменты сначала ждут __game.sim.
@@ -69,6 +71,7 @@ interface GameDebug {
 	readonly mapAtlas: MapAtlas | null;
 	belt: Belt;
 	banner: Banner;
+	mp: Multiplayer;
 	advance: typeof advance;
 	menuAction: typeof menuAction;
 	enterVehicle: typeof enterVehicle;
@@ -361,6 +364,39 @@ const modManager = new ModManager( {
 	},
 }, BUILTIN_MODS );
 
+const mp = new Multiplayer( {
+	scene,
+	camera,
+	menu,
+	store: { get: ( k ) => store.get( k ), set: ( k, v ) => store.set( k, v ) },
+	hero: ( id ) => modManager.heroes.get( id ),
+	skins: () => modManager.skins.list(),
+	createVehicle: ( kind ) => {
+
+		const def = modManager.vehicles.get( kind );
+		if ( ! def ) return null;
+		const v = def.create( CFG );
+		v.kind = def.id;
+		v.label = def.label;
+		return v;
+
+	},
+	banner: ( title, subtitle, seconds ) => banner.show( title, subtitle, seconds ),
+	capture: captureNetPose,
+	local: () => sim && world && ! loading ? { map: worldId, hero: sim.modeName, vehicle: seated?.kind ?? null } : null,
+	mapTitle: ( id ) => mapTitle( id ),
+	hasMap: ( id ) => id in BUILTIN_MAPS || installedMaps.some( ( m ) => m.id === id ),
+	switchWorld: ( id ) => switchWorld( id ),
+	teleport: ( x, z ) => teleportTo( x, z ),
+	pageVisible: () => ! ui.menu.hidden && ! renderer.xr.isPresenting,
+	changed: () => {
+
+		if ( menu.open && sim ) menu.setState( menuState() );
+
+	},
+} );
+modManager.skins.onChange( () => mp.renderSkinUi() );
+
 function hero( id: string ): HeroDef {
 
 	const h = modManager.heroes.get( id );
@@ -613,7 +649,7 @@ async function loadWorld() {
 	window.__game = {
 		sim, world, input, renderer, camera, scene, rig, desktop, cables, advance, vehicles, menu, wheel: actionWheel, hands, cape,
 		menuAction, enterVehicle, exitVehicle, openMenu, closeMenu, openMap, closeMap, setWaypoint, clearWaypoint, teleportTo, switchWorld,
-		wrist, wristRadar, vrMap, pcMap, belt, banner,
+		wrist, wristRadar, vrMap, pcMap, belt, banner, mp,
 		get mapAtlas() {
 
 			return mapAtlas;
@@ -864,6 +900,7 @@ function menuState(): MenuState {
 		web: { ...settings.web },
 		vr: renderer.xr.isPresenting,
 		hint: seated ? vehicleHint( seated ) : heroHint(),
+		...mp.menuState(),
 	};
 
 }
@@ -941,7 +978,7 @@ function buildMapSnapshot(): MapSnapshot {
 		spawn: world ? { x: world.spawn.x, z: world.spawn.z } : { x: 0, z: 0 },
 		vehicles: vs,
 		waypoint: waypoint ? { ...waypoint } : null,
-		markers: [ ...modMarkers.values() ],
+		markers: [ ...modMarkers.values(), ...mp.markers() ],
 	};
 
 }
@@ -1247,6 +1284,16 @@ function menuAction( id: string ) {
 			closeMenu();
 			document.exitPointerLock?.();
 			return;
+		case 'net':
+		case 'skin':
+			if ( mp.menuAction( id ) ) {
+
+				if ( menu.open ) closeMenu();
+				return;
+
+			}
+
+			break;
 		case 'close':
 			closeMenu();
 			return;
@@ -2248,10 +2295,62 @@ function cableOrigin( i: number, out: THREE.Vector3 ) {
 
 }
 
+function cablePairs() {
+
+	return seated ? [] : hero( sim!.modeName ).cables?.( sim!.mode ) ?? ( sim!.mode.hooks || [] ).map( ( hook, hand ) => ( { hook, hand } ) );
+
+}
+
+function captureNetPose( out: PoseFrame ) {
+
+	if ( ! sim || ! world || loading ) return false;
+	camera.getWorldPosition( out.head );
+	camera.getWorldQuaternion( out.headQ );
+	out.vr = renderer.xr.isPresenting;
+	out.seated = !! seated;
+	out.vel.copy( seated ? seated.phys.vel : sim.player.vel );
+	for ( let s = 0; s < 2; s ++ ) {
+
+		const h = hands[ s ], hp = out.hands[ s ], hi = input.hands[ s ];
+		hp.visible = h.root.visible;
+		hp.pos.copy( h.root.position );
+		hp.quat.copy( h.root.quaternion );
+		hp.trigger = hi.trigger;
+		hp.grip = hi.grip;
+		hp.index = hi.indexTouch;
+		hp.thumb = hi.thumbTouch;
+
+	}
+
+	out.cape = gear.cape && ! seated;
+	out.gunHand = seated ? - 1 : gear.gunHand;
+	if ( seated ) {
+
+		out.vehiclePos.copy( seated.phys.pos );
+		out.vehicleQ.copy( seated.phys.quat );
+
+	}
+
+	const pairs = cablePairs();
+	for ( let i = 0; i < 2; i ++ ) {
+
+		const c = out.cables[ i ], pair = pairs[ i ];
+		c.visible = !! pair?.hook?.visible;
+		if ( ! c.visible ) continue;
+		c.hand = pair.hand;
+		c.anchor.copy( pair.hook.anchor );
+		c.tip = pair.hook.tipFraction;
+
+	}
+
+	return true;
+
+}
+
 const _tipPos = new THREE.Vector3();
 function updateCables() {
 
-	const pairs = seated ? [] : hero( sim!.modeName ).cables?.( sim!.mode ) ?? ( sim!.mode.hooks || [] ).map( ( hook, hand ) => ( { hook, hand } ) );
+	const pairs = cablePairs();
 	for ( let i = 0; i < 2; i ++ ) {
 
 		const hook = pairs[ i ]?.hook;
@@ -2877,6 +2976,7 @@ function frame( time: number ) {
 
 	const t0 = performance.now();
 	update( dt );
+	mp.update( dt );
 	const t1 = performance.now();
 	render( dt );
 	journal.endFrame( t1 - t0, performance.now() - t1 );
@@ -2889,6 +2989,7 @@ function advance( n: number, dt = 1 / 72 ) {
 	for ( let i = 0; i < n; i ++ ) {
 
 		update( dt );
+		mp.update( dt );
 		banner.update( dt );
 
 	}
@@ -2951,6 +3052,7 @@ async function startup() {
 
 	await modManager.startup( { safeMode } );
 	refreshMods();
+	mp.bindPage();
 
 	const parsedRepoParam = repoParam ? parseGitHubRepo( repoParam ) : null;
 	const savedBefore = loadRepos();
@@ -2966,6 +3068,7 @@ async function startup() {
 	}
 
 	await loadWorld();
+	mp.start( params );
 
 	if ( modUrl && ! safeMode ) {
 
