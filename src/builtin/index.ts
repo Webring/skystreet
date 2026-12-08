@@ -1,4 +1,5 @@
 import type { HeroDef, VehicleDef } from '../content/types.ts';
+import { BUILTIN_SKINS } from '../skins/skins.ts';
 import type { BuiltinMod } from '../mods/api.ts';
 import { odmHero } from './heroes/odm.ts';
 import { spiderHero } from './heroes/spider.ts';
@@ -37,4 +38,15 @@ export const BUILTIN_MODS: BuiltinMod[] = [
 
 		},
 	} ) ),
+	{
+		id: 'builtin-skins',
+		title: 'Скины',
+		description: `Внешний вид в мультиплеере: ${BUILTIN_SKINS.length} готовых`,
+		icon: 'checkroom',
+		activate( api ) {
+
+			for ( const s of BUILTIN_SKINS ) api.registerSkin( s );
+
+		},
+	},
 ];

@@ -14,8 +14,9 @@ import type { BuiltinMod, ModActionOptions, ModApi, ModMapMarkerOptions, ModWorl
 import type { MapMarker } from '../render/worldMap.ts';
 import { MOD_LIB } from './lib.ts';
 import { Registry } from '../content/registry.ts';
-import { spawnsOf, type HeroDef, type VehicleDef } from '../content/types.ts';
+import { spawnsOf, type HeroDef, type SkinDef, type VehicleDef } from '../content/types.ts';
 import { GADGETS } from '../render/handModel.ts';
+import { checkSkin } from '../skins/skins.ts';
 
 export interface ModListItem {
 	id: string;
@@ -165,6 +166,7 @@ export class ModManager {
 	builtinOff: Set<string>;
 	heroes: Registry<HeroDef>;
 	vehicles: Registry<VehicleDef>;
+	skins: Registry<SkinDef>;
 	seq: number;
 
 	constructor( host: ModHost, builtins: BuiltinMod[] = [] ) {
@@ -178,6 +180,7 @@ export class ModManager {
 		this.builtinOff = new Set();
 		this.heroes = new Registry( 'Герой' );
 		this.vehicles = new Registry( 'Транспорт' );
+		this.skins = new Registry( 'Скин' );
 		this.seq = 0;
 
 	}
@@ -540,6 +543,15 @@ export class ModManager {
 				const taken = new Set( self.vehicles.list().flatMap( ( v ) => [ v.id, ...spawnsOf( v ).map( ( s ) => s.id ) ] ) );
 				for ( const s of spawnsOf( def ) ) if ( s.id !== def.id && taken.has( s.id ) ) throw new Error( `транспорт «${def.id}»: вариант «${s.id}» уже занят` );
 				const off = self.vehicles.add( def, modId, rt.rank );
+				rt.disposes.push( off );
+				return off;
+
+			},
+			registerSkin( def: SkinDef ) {
+
+				needV2( 'registerSkin' );
+				checkSkin( def );
+				const off = self.skins.add( { ...def, colors: [ ...def.colors ] }, modId, rt.rank );
 				rt.disposes.push( off );
 				return off;
 

@@ -100,19 +100,21 @@ function flatWorld() {
 
 }
 
-test( 'встроенные моды: герои и транспорт в прежнем порядке', async () => {
+test( 'встроенные моды: герои, транспорт и скины в прежнем порядке', async () => {
 
 	const mgr = new ModManager( makeHost().host, BUILTIN_MODS );
 	await mgr.startup();
 	assert.deepEqual( mgr.heroes.list().map( ( h ) => h.id ), [ 'odm', 'spider', 'flight', 'bat' ] );
 	assert.deepEqual( mgr.vehicles.list().map( ( v ) => v.id ), [ 'car', 'manual', 'flycar', 'heli', 'plane', 'ufo' ] );
 	assert.deepEqual( mgr.vehicles.list().flatMap( spawnsOf ).map( ( s ) => s.id ), [ 'car', 'manual', 'flycar', 'heli', 'plane', 'plane-air', 'ufo' ] );
+	assert.deepEqual( mgr.skins.list().map( ( s ) => s.id ), [ 'courier', 'pilot', 'midnight', 'neon', 'rescue', 'glacier', 'dune', 'classic' ] );
 	const builtin = mgr.list().filter( ( m ) => m.builtin );
-	assert.equal( builtin.length, 10 );
+	assert.equal( builtin.length, 11 );
 	assert.ok( builtin.every( ( m ) => m.enabled && m.active ) );
 	mgr.disposeAll();
 	assert.equal( mgr.heroes.list().length, 0 );
 	assert.equal( mgr.vehicles.list().length, 0 );
+	assert.equal( mgr.skins.list().length, 0 );
 
 } );
 
@@ -188,6 +190,32 @@ test( 'мод версии 2 добавляет героя и транспорт
 	assert.ok( ! mgr.vehicles.has( 'taxi' ) );
 	sim.removeHero( 'rocket' );
 	assert.equal( sim.modeName, 'odm' );
+	mgr.disposeAll();
+
+} );
+
+test( 'мод добавляет скин, кривой скин не регистрируется', async () => {
+
+	const mgr = new ModManager( makeHost().host, BUILTIN_MODS );
+	await mgr.startup();
+	const pkg = await packMod( 'skin-pack', 2, `
+		export function activate( api ) {
+			api.registerSkin( { id: 'zebra', name: 'Зебра', icon: 'pets', helmet: 'crest', suit: 'stripe', colors: [ '#ffffff', '#000000', '#ff0000' ] } );
+		}
+	` );
+	assert.equal( await mgr.activatePackage( pkg ), true );
+	assert.equal( mgr.skins.list().at( - 1 )!.id, 'zebra' );
+	assert.equal( mgr.skins.owner( 'zebra' ), 'skin-pack' );
+
+	const bad = await packMod( 'bad-skin', 2, `export function activate( api ) { api.registerSkin( { id: 'x', name: 'X', helmet: 'dome', suit: 'plain', colors: [ 'red' ] } ); }` );
+	assert.equal( await mgr.activatePackage( bad ), false );
+	assert.match( mgr.errors.get( 'bad-skin' )!, /colors/ );
+	const dup = await packMod( 'dup-skin', 2, `export function activate( api ) { api.registerSkin( { id: 'pilot', name: 'Ещё пилот', helmet: 'dome', suit: 'plain', colors: [ '#ffffff' ] } ); }` );
+	assert.equal( await mgr.activatePackage( dup ), false );
+	assert.match( mgr.errors.get( 'dup-skin' )!, /уже есть/ );
+
+	mgr.deactivateMod( 'skin-pack' );
+	assert.ok( ! mgr.skins.has( 'zebra' ) );
 	mgr.disposeAll();
 
 } );
