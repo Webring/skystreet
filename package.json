@@ -20,7 +20,8 @@
     "repo": "bun scripts/repo.ts",
     "map": "bun scripts/build-osm-map.ts",
     "server": "cargo run --release --manifest-path server/Cargo.toml --",
-    "server:test": "cargo test --manifest-path server/Cargo.toml"
+    "server:test": "cargo test --manifest-path server/Cargo.toml",
+    "mp:smoke": "bun tools/mp-smoke.ts"
   },
   "dependencies": {
     "leaflet": "^1.9.4",
